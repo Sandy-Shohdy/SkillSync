@@ -1,11 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Between, In, Repository } from 'typeorm';
 import { Booking, BookingStatus, BookingType } from './entities/booking.entity';
 import { User, UserRole } from '../users/entities/user.entity';
 import { CreateBookingDto } from './dto/create-booking.dto';
@@ -45,6 +46,32 @@ function toBookingRequest(booking: Booking) {
 
 function bookingNoun(type: BookingType) {
   return type === BookingType.INQUIRY ? 'call back request' : 'booking';
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+function appointmentInterval(booking: Booking) {
+  if (
+    !booking.date ||
+    !booking.time ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(booking.date) ||
+    !/^([01]\d|2[0-3]):[0-5]\d$/.test(booking.time) ||
+    !Number.isInteger(booking.hours) ||
+    !booking.hours ||
+    booking.hours < 1 ||
+    booking.hours > 12
+  ) {
+    throw new BadRequestException(
+      'An appointment has incomplete or invalid scheduling details',
+    );
+  }
+  // Interpret dates as wall-clock values; all bookings currently share one calendar.
+  const start = Date.parse(`${booking.date}T${booking.time}:00Z`);
+  if (!Number.isFinite(start)) {
+    throw new BadRequestException('An appointment has an invalid date');
+  }
+  return { start, end: start + booking.hours * HOUR_MS };
 }
 
 function toCustomerBooking(booking: Booking) {
@@ -160,33 +187,78 @@ export class BookingsService {
     bookingId: string,
     dto: UpdateBookingStatusDto,
   ) {
-    const booking = await this.bookingsRepository.findOne({
-      where: { id: bookingId },
-      relations: ['customer', 'freelancer'],
+    return this.bookingsRepository.manager.transaction(async (manager) => {
+      // Serialize responses for this freelancer, including concurrent requests.
+      const freelancer = await manager.getRepository(User).findOne({
+        where: { id: freelancerId },
+        select: { id: true },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!freelancer) {
+        throw new NotFoundException('Freelancer not found');
+      }
+
+      const repository = manager.getRepository(Booking);
+      const booking = await repository.findOne({
+        where: { id: bookingId },
+        relations: ['customer', 'freelancer'],
+      });
+      if (!booking) {
+        throw new NotFoundException('Booking not found');
+      }
+      if (booking.freelancerId !== freelancerId) {
+        throw new ForbiddenException('This booking does not belong to you');
+      }
+      if (booking.status !== BookingStatus.PENDING) {
+        throw new BadRequestException('This booking has already been answered');
+      }
+
+      const accepted = dto.status === 'accepted';
+      if (accepted && booking.type === BookingType.APPOINTMENT) {
+        const interval = appointmentInterval(booking);
+        const existing = await repository.find({
+          where: {
+            freelancerId,
+            type: BookingType.APPOINTMENT,
+            status: In([BookingStatus.ACCEPTED, BookingStatus.COMPLETED]),
+            date: Between(
+              new Date(interval.start - DAY_MS).toISOString().slice(0, 10),
+              new Date(interval.end).toISOString().slice(0, 10),
+            ),
+          },
+          select: { id: true, date: true, time: true, hours: true },
+        });
+        for (const other of existing) {
+          const otherInterval = appointmentInterval(other);
+          if (interval.start < otherInterval.end && otherInterval.start < interval.end) {
+            throw new ConflictException(
+              'This appointment overlaps with an existing accepted booking',
+            );
+          }
+        }
+      }
+
+      const status = accepted ? BookingStatus.ACCEPTED : BookingStatus.DECLINED;
+      const result = await repository.update(
+        { id: booking.id, status: BookingStatus.PENDING },
+        { status },
+      );
+      if (!result.affected) {
+        throw new BadRequestException('This booking has already been answered');
+      }
+      booking.status = status;
+
+      const noun = bookingNoun(booking.type);
+      await this.notificationsService.create(
+        booking.customerId,
+        accepted ? NotificationType.BOOKING_ACCEPTED : NotificationType.BOOKING_DECLINED,
+        `${booking.freelancer.fullName} ${accepted ? 'accepted' : 'declined'} your ${noun}`,
+        booking.id,
+        manager,
+      );
+
+      return toBookingRequest(booking);
     });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
-    }
-    if (booking.freelancerId !== freelancerId) {
-      throw new ForbiddenException('This booking does not belong to you');
-    }
-    if (booking.status !== BookingStatus.PENDING) {
-      throw new BadRequestException('This booking has already been answered');
-    }
-
-    const accepted = dto.status === 'accepted';
-    booking.status = accepted ? BookingStatus.ACCEPTED : BookingStatus.DECLINED;
-    const saved = await this.bookingsRepository.save(booking);
-
-    const noun = bookingNoun(booking.type);
-    await this.notificationsService.create(
-      booking.customerId,
-      accepted ? NotificationType.BOOKING_ACCEPTED : NotificationType.BOOKING_DECLINED,
-      `${booking.freelancer.fullName} ${accepted ? 'accepted' : 'declined'} your ${noun}`,
-      booking.id,
-    );
-
-    return toBookingRequest(saved);
   }
 
   async cancel(customerId: string, bookingId: string) {

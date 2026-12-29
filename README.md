@@ -172,7 +172,18 @@ All routes are prefixed with the API origin. Everything except signup, login, an
 
 Appointment requests require a valid `date` in `YYYY-MM-DD` format, a `time`
 in 24-hour `HH:MM` format, and `hours` from 1 to 12. Callback inquiries do
-not require these fields.
+not require these fields. Freelancers can receive multiple requests for the
+same time, but cannot accept appointments that overlap an accepted or
+completed appointment. Adjacent appointments are allowed. Dates and times
+currently use a shared wall-clock calendar; per-user time zones are not yet
+supported.
+
+### Backend tests
+
+Run `npm --prefix backend test` from the repository root. The PostgreSQL
+integration test is skipped unless `TEST_DATABASE_URL` points to a disposable
+test database. The test creates and removes its own schema and requires
+permission to create schemas. Never point it at a production database.
 
 ## Deployment
 

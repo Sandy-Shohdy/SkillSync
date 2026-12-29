@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { Notification, NotificationType } from './entities/notification.entity';
 
 @Injectable()
@@ -19,14 +19,18 @@ export class NotificationsService {
     type: NotificationType,
     message: string,
     bookingId?: string,
+    manager?: EntityManager,
   ) {
-    const notification = this.notificationsRepository.create({
+    const repository = manager
+      ? manager.getRepository(Notification)
+      : this.notificationsRepository;
+    const notification = repository.create({
       userId,
       type,
       message,
       bookingId,
     });
-    return this.notificationsRepository.save(notification);
+    return repository.save(notification);
   }
 
   async findForUser(userId: string) {
