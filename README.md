@@ -176,7 +176,10 @@ not require these fields. Freelancers can receive multiple requests for the
 same time, but cannot accept appointments that overlap an accepted or
 completed appointment. Adjacent appointments are allowed. Dates and times
 currently use a shared wall-clock calendar; per-user time zones are not yet
-supported.
+supported. Cancellation is coordinated with freelancer responses and marking
+work as done. Cancellation refunds currently support only the mock payment
+provider; a real provider requires a separately designed, reliable refund
+and reconciliation flow.
 
 ### Backend tests
 

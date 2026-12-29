@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, LessThanOrEqual, QueryFailedError, Repository } from 'typeorm';
+import { EntityManager, In, LessThanOrEqual, QueryFailedError, Repository } from 'typeorm';
 import { Payment, PaymentStatus } from './entities/payment.entity';
 import {
   Booking,
@@ -203,9 +203,9 @@ export class PaymentsService {
   }
 
   // Starts the customer's review window once the freelancer marks the job done.
-  async startReviewPeriod(bookingId: string): Promise<Date> {
+  async startReviewPeriod(bookingId: string, manager: EntityManager): Promise<Date> {
     const autoReleaseAt = new Date(Date.now() + this.reviewDays * DAY_MS);
-    const result = await this.paymentsRepository.update(
+    const result = await manager.getRepository(Payment).update(
       { bookingId, status: PaymentStatus.HELD },
       { autoReleaseAt },
     );
@@ -299,10 +299,16 @@ export class PaymentsService {
   }
 
   // Returns true when a held payment was refunded.
-  async refundIfHeld(bookingId: string): Promise<boolean> {
-    const payment = await this.findForBooking(bookingId);
+  async refundIfHeld(bookingId: string, manager: EntityManager): Promise<boolean> {
+    const repository = manager.getRepository(Payment);
+    const payment = await repository.findOne({ where: { bookingId } });
     if (!payment || payment.status !== PaymentStatus.HELD) return false;
-    await this.refundPayment(payment, [PaymentStatus.HELD]);
+    if (this.provider.name !== 'mock' || payment.provider !== 'mock') {
+      throw new ConflictException(
+        'Real payment refunds are not supported by the cancellation flow',
+      );
+    }
+    await this.refundPayment(payment, [PaymentStatus.HELD], repository);
     return true;
   }
 
@@ -364,8 +370,12 @@ export class PaymentsService {
     );
   }
 
-  private async refundPayment(payment: Payment, from: PaymentStatus[]) {
-    const result = await this.paymentsRepository.update(
+  private async refundPayment(
+    payment: Payment,
+    from: PaymentStatus[],
+    repository = this.paymentsRepository,
+  ) {
+    const result = await repository.update(
       { id: payment.id, status: In(from) },
       { status: PaymentStatus.REFUNDED, refundedAt: new Date() },
     );
@@ -375,7 +385,7 @@ export class PaymentsService {
     try {
       await this.provider.refund(payment.providerReference, payment.amount);
     } catch (error) {
-      await this.paymentsRepository.update(
+      await repository.update(
         { id: payment.id },
         { status: payment.status, refundedAt: null },
       );

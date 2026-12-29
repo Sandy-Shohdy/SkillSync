@@ -18,7 +18,7 @@ import {
   PaymentsService,
   toPaymentSummary,
 } from '../payments/payments.service';
-import { PaymentStatus } from '../payments/entities/payment.entity';
+import { Payment, PaymentStatus } from '../payments/entities/payment.entity';
 
 function toBookingRequest(booking: Booking) {
   return {
@@ -262,81 +262,102 @@ export class BookingsService {
   }
 
   async cancel(customerId: string, bookingId: string) {
-    const booking = await this.bookingsRepository.findOne({
-      where: { id: bookingId },
-      relations: ['freelancer', 'customer'],
-    });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
-    }
-    if (booking.customerId !== customerId) {
-      throw new ForbiddenException('This booking does not belong to you');
-    }
-    if (
-      booking.status !== BookingStatus.PENDING &&
-      booking.status !== BookingStatus.ACCEPTED
-    ) {
-      throw new BadRequestException('This booking is already closed');
-    }
-    if (booking.workCompletedAt) {
-      throw new BadRequestException(
-        'The freelancer has marked this job as done, so it can no longer be cancelled',
+    return this.bookingsRepository.manager.transaction(async (manager) => {
+      const repository = manager.getRepository(Booking);
+      const locked = await repository.findOne({
+        where: { id: bookingId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) {
+        throw new NotFoundException('Booking not found');
+      }
+      if (locked.customerId !== customerId) {
+        throw new ForbiddenException('This booking does not belong to you');
+      }
+      if (
+        locked.status !== BookingStatus.PENDING &&
+        locked.status !== BookingStatus.ACCEPTED
+      ) {
+        throw new BadRequestException('This booking is already closed');
+      }
+      if (locked.workCompletedAt) {
+        throw new BadRequestException(
+          'The freelancer has marked this job as done, so it can no longer be cancelled',
+        );
+      }
+
+      const booking = await repository.findOneOrFail({
+        where: { id: bookingId },
+        relations: ['freelancer', 'customer'],
+      });
+      const refunded = await this.paymentsService.refundIfHeld(booking.id, manager);
+      booking.status = BookingStatus.CANCELLED;
+      await repository.update({ id: booking.id }, { status: booking.status });
+
+      const noun = bookingNoun(booking.type);
+      await this.notificationsService.create(
+        booking.freelancerId,
+        NotificationType.BOOKING_CANCELLED,
+        `${booking.customer.fullName} cancelled their ${noun}${refunded ? ' and was refunded' : ''}`,
+        booking.id,
+        manager,
       );
-    }
-
-    const refunded = await this.paymentsService.refundIfHeld(booking.id);
-    booking.status = BookingStatus.CANCELLED;
-    const saved = await this.bookingsRepository.save(booking);
-
-    const noun = bookingNoun(booking.type);
-    await this.notificationsService.create(
-      booking.freelancerId,
-      NotificationType.BOOKING_CANCELLED,
-      `${booking.customer.fullName} cancelled their ${noun}${refunded ? ' and was refunded' : ''}`,
-      booking.id,
-    );
-
-    saved.payment = await this.paymentsService.findForBooking(booking.id);
-    return toCustomerBooking(saved);
+      booking.payment = await manager.getRepository(Payment).findOne({
+        where: { bookingId: booking.id },
+      });
+      return toCustomerBooking(booking);
+    });
   }
 
   async markCompleted(freelancerId: string, bookingId: string) {
-    const booking = await this.bookingsRepository.findOne({
-      where: { id: bookingId },
-      relations: ['customer', 'freelancer', 'payment'],
-    });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
-    }
-    if (booking.freelancerId !== freelancerId) {
-      throw new ForbiddenException('This booking does not belong to you');
-    }
-    if (booking.status !== BookingStatus.ACCEPTED) {
-      throw new BadRequestException('Only accepted bookings can be completed');
-    }
-    if (booking.payment?.status !== PaymentStatus.HELD) {
-      throw new BadRequestException(
-        'The customer has to pay before the job can be marked as done',
+    return this.bookingsRepository.manager.transaction(async (manager) => {
+      const repository = manager.getRepository(Booking);
+      const locked = await repository.findOne({
+        where: { id: bookingId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) {
+        throw new NotFoundException('Booking not found');
+      }
+      if (locked.freelancerId !== freelancerId) {
+        throw new ForbiddenException('This booking does not belong to you');
+      }
+      if (locked.status !== BookingStatus.ACCEPTED) {
+        throw new BadRequestException('Only accepted bookings can be completed');
+      }
+      if (locked.workCompletedAt) {
+        throw new BadRequestException('This job is already marked as done');
+      }
+
+      const booking = await repository.findOneOrFail({
+        where: { id: bookingId },
+        relations: ['customer', 'freelancer', 'payment'],
+      });
+      if (booking.payment?.status !== PaymentStatus.HELD) {
+        throw new BadRequestException(
+          'The customer has to pay before the job can be marked as done',
+        );
+      }
+
+      const autoReleaseAt = await this.paymentsService.startReviewPeriod(
+        booking.id,
+        manager,
       );
-    }
-    if (booking.workCompletedAt) {
-      throw new BadRequestException('This job is already marked as done');
-    }
+      booking.workCompletedAt = new Date();
+      await repository.update({ id: booking.id }, { workCompletedAt: booking.workCompletedAt });
 
-    const autoReleaseAt = await this.paymentsService.startReviewPeriod(
-      booking.id,
-    );
-    booking.workCompletedAt = new Date();
-    const saved = await this.bookingsRepository.save(booking);
+      await this.notificationsService.create(
+        booking.customerId,
+        NotificationType.WORK_COMPLETED,
+        `${booking.freelancer.fullName} marked your booking as done. Release the payment or report a problem by ${autoReleaseAt.toLocaleDateString('sv-SE')}, or it will be released automatically.`,
+        booking.id,
+        manager,
+      );
 
-    await this.notificationsService.create(
-      booking.customerId,
-      NotificationType.WORK_COMPLETED,
-      `${booking.freelancer.fullName} marked your booking as done. Release the payment or report a problem by ${autoReleaseAt.toLocaleDateString('sv-SE')}, or it will be released automatically.`,
-      booking.id,
-    );
-
-    saved.payment = await this.paymentsService.findForBooking(booking.id);
-    return toBookingRequest(saved);
+      booking.payment = await manager.getRepository(Payment).findOne({
+        where: { bookingId: booking.id },
+      });
+      return toBookingRequest(booking);
+    });
   }
 }
