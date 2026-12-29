@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import Navbar from "../../components/Navbar";
 import SideRail from "../../components/SideRail";
 import SkillsEditor from "../../components/SkillsEditor";
-import { useAuth, toAuthUser } from "../../context/AuthContext";
+import { useAuth } from "../../context/AuthContext";
 import { signup as signupRequest } from "../../lib/api";
 import { CATEGORIES, type CategoryKey } from "../../data/categories";
 
@@ -66,7 +66,7 @@ export default function Signup() {
         : undefined;
 
     try {
-      const { user, accessToken } = await signupRequest({
+      const response = await signupRequest({
         email: formData.email,
         password: formData.password,
         fullName: formData.name,
@@ -85,7 +85,7 @@ export default function Signup() {
         location:
           formData.role === "freelancer" ? formData.location : undefined,
       });
-      signin(toAuthUser(user, accessToken));
+      signin(response);
       navigate("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -171,18 +171,24 @@ export default function Signup() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label htmlFor="signup-password" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 Password
               </label>
               <input
                 type="password"
+                id="signup-password"
                 name="password"
+                autoComplete="new-password"
                 value={formData.password}
                 onChange={handleChange}
-                placeholder="••••••••"
+                minLength={15}
+                aria-describedby="signup-password-help"
                 required
                 className="w-full px-4 py-2.5 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-xl text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent transition"
               />
+              <p id="signup-password-help" className="mt-1 text-xs text-gray-600 dark:text-gray-400">
+                Use at least 15 characters. A passphrase works well.
+              </p>
             </div>
 
             <div>

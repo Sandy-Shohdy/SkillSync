@@ -5,7 +5,7 @@ import { Booking } from '../bookings/entities/booking.entity';
 import { PaymentsController } from './payments.controller';
 import { PaymentsCronController } from './payments-cron.controller';
 import { PaymentsService } from './payments.service';
-import { MockPaymentProvider, PaymentProvider } from './payment-provider';
+import { MockPaymentProvider } from './payment-provider';
 import { JwtConfigModule } from '../auth/jwt-config.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
@@ -16,10 +16,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     NotificationsModule,
   ],
   controllers: [PaymentsController, PaymentsCronController],
-  providers: [
-    PaymentsService,
-    { provide: PaymentProvider, useClass: MockPaymentProvider },
-  ],
+  providers: [PaymentsService, MockPaymentProvider],
   exports: [PaymentsService],
 })
 export class PaymentsModule {}

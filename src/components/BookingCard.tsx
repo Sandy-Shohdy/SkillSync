@@ -83,9 +83,8 @@ export default function BookingCard({
             </p>
             {total != null && (
               <p className="text-gray-500 dark:text-gray-400 text-sm mt-2">
-                You'll pay {formatMoney(total)} once {freelancer.fullName}{" "}
-                accepts. The money is held safely until you confirm the job is
-                done.
+                You can try a test payment of {formatMoney(total)} after{" "}
+                {freelancer.fullName} accepts. No money will be charged.
               </p>
             )}
             {notes && (
@@ -200,9 +199,8 @@ export default function BookingCard({
                   <span>{formatMoney(total)}</span>
                 </div>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  You pay through SkillSync after the freelancer accepts. The
-                  money is held until you confirm the job is done, and you're
-                  refunded if you cancel before then.
+                  You can try a test payment after the freelancer accepts.
+                  No money will be charged.
                 </p>
               </div>
             ) : (

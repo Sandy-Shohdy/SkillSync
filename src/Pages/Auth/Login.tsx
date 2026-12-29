@@ -5,7 +5,7 @@ import SideRail from "../../components/SideRail";
 import emailIcon from "../../assets/Email.png";
 import hiddenPassIcon from "../../assets/HiddenPass.png";
 import showPassIcon from "../../assets/ShowPass.png";
-import { useAuth, toAuthUser } from "../../context/AuthContext";
+import { useAuth } from "../../context/AuthContext";
 import { login as loginRequest } from "../../lib/api";
 
 export default function Login() {
@@ -33,11 +33,11 @@ export default function Login() {
     setError(null);
     setSubmitting(true);
     try {
-      const { user, accessToken } = await loginRequest(
+      const response = await loginRequest(
         formData.email,
         formData.password,
       );
-      signin(toAuthUser(user, accessToken));
+      signin(response);
       navigate("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -71,13 +71,15 @@ export default function Login() {
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-2 uppercase tracking-wider">
+                <label htmlFor="login-email" className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-2 uppercase tracking-wider">
                   Email
                 </label>
                 <div className="relative">
                   <input
                     type="email"
+                    id="login-email"
                     name="email"
+                    autoComplete="username"
                     value={formData.email}
                     onChange={handleChange}
                     placeholder="alex@example.com"
@@ -93,13 +95,15 @@ export default function Login() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-2 uppercase tracking-wider">
+                <label htmlFor="login-password" className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-2 uppercase tracking-wider">
                   Password
                 </label>
                 <div className="relative">
                   <input
                     type={showPassword ? "text" : "password"}
+                    id="login-password"
                     name="password"
+                    autoComplete="current-password"
                     value={formData.password}
                     onChange={handleChange}
                     placeholder="Enter your password"
@@ -126,18 +130,6 @@ export default function Login() {
                     )}
                   </button>
                 </div>
-              </div>
-
-              <div className="flex items-center justify-between text-sm pt-2">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="w-4 h-4 rounded border-gray-300 dark:border-gray-600 accent-amber-500"
-                  />
-                  <span className="text-gray-600 dark:text-gray-300">
-                    Remember me
-                  </span>
-                </label>
               </div>
 
               {error && (
@@ -167,7 +159,7 @@ export default function Login() {
           </div>
 
           <p className="text-center text-gray-400 dark:text-gray-600 text-xs mt-6">
-            🔒 Your data is encrypted and secure
+            For your security, sign-in expires after 30 minutes.
           </p>
         </div>
       </div>

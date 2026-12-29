@@ -20,6 +20,7 @@ export interface ApiUser {
 export interface AuthResponse {
   user: ApiUser;
   accessToken: string;
+  expiresAt: number;
 }
 
 async function parseJsonOrThrow<T>(response: Response): Promise<T> {
@@ -281,17 +282,12 @@ export async function markBookingCompleted(
   return parseJsonOrThrow<BookingRequest>(response);
 }
 
-export interface PayBookingPayload {
-  cardholderName: string;
-  cardNumber: string;
-  expiry: string;
-  cvc: string;
-}
+export type TestPaymentOutcome = "success" | "declined" | "insufficient_funds";
 
 export async function payForBooking(
   token: string,
   bookingId: string,
-  payload: PayBookingPayload,
+  outcome: TestPaymentOutcome,
 ): Promise<PaymentSummary> {
   const response = await fetch(
     `${API_URL}/payments/bookings/${bookingId}/pay`,
@@ -301,7 +297,7 @@ export async function payForBooking(
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ outcome }),
     },
   );
   return parseJsonOrThrow<PaymentSummary>(response);

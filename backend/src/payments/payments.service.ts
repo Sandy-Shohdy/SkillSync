@@ -2,14 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  HttpException,
-  HttpStatus,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, LessThanOrEqual, QueryFailedError, Repository } from 'typeorm';
+import { EntityManager, In, LessThanOrEqual, Repository } from 'typeorm';
 import { Payment, PaymentStatus } from './entities/payment.entity';
 import {
   Booking,
@@ -18,7 +16,7 @@ import {
 } from '../bookings/entities/booking.entity';
 import { PayBookingDto } from './dto/pay-booking.dto';
 import { DisputePaymentDto } from './dto/dispute-payment.dto';
-import { PaymentDeclinedError, PaymentProvider } from './payment-provider';
+import { MockPaymentProvider } from './payment-provider';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/entities/notification.entity';
 
@@ -57,13 +55,6 @@ function readDays(config: ConfigService, key: string, fallback: number) {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-function isUniqueViolation(error: unknown) {
-  return (
-    error instanceof QueryFailedError &&
-    (error as QueryFailedError & { code?: string }).code === '23505'
-  );
-}
-
 @Injectable()
 export class PaymentsService {
   private readonly feePercent: number;
@@ -75,7 +66,7 @@ export class PaymentsService {
     private readonly paymentsRepository: Repository<Payment>,
     @InjectRepository(Booking)
     private readonly bookingsRepository: Repository<Booking>,
-    private readonly provider: PaymentProvider,
+    private readonly provider: MockPaymentProvider,
     private readonly notificationsService: NotificationsService,
     config: ConfigService,
   ) {
@@ -90,123 +81,78 @@ export class PaymentsService {
   }
 
   async pay(customerId: string, bookingId: string, dto: PayBookingDto) {
-    const booking = await this.bookingsRepository.findOne({
-      where: { id: bookingId },
-      relations: ['customer', 'freelancer', 'payment'],
-    });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
-    }
-    if (booking.customerId !== customerId) {
-      throw new ForbiddenException('This booking does not belong to you');
-    }
-    if (booking.type !== BookingType.APPOINTMENT || !booking.amount) {
-      throw new BadRequestException('This booking has no price to pay');
-    }
-    if (booking.status !== BookingStatus.ACCEPTED) {
-      throw new BadRequestException(
-        'You can pay once the freelancer has accepted the booking',
-      );
-    }
-    if (booking.payment) {
-      throw new ConflictException('This booking has already been paid');
-    }
-
-    const [month, year] = dto.expiry.split('/').map(Number);
-    const amount = booking.amount;
-    const platformFee = Math.round((amount * this.feePercent) / 100);
-
-    let charge;
-    try {
-      charge = await this.provider.charge(
-        amount,
-        CURRENCY,
-        {
-          number: dto.cardNumber.replace(/\s/g, ''),
-          expMonth: month,
-          expYear: 2000 + year,
-          cvc: dto.cvc,
-        },
-        `SkillSync booking ${booking.id}`,
-      );
-    } catch (error) {
-      if (error instanceof PaymentDeclinedError) {
-        throw new HttpException(error.message, HttpStatus.PAYMENT_REQUIRED);
+    return this.withLockedBooking(bookingId, async (booking, manager) => {
+      if (booking.customerId !== customerId) {
+        throw new ForbiddenException('This booking does not belong to you');
       }
-      throw error;
-    }
-
-    let payment: Payment;
-    try {
-      payment = await this.paymentsRepository.save(
-        this.paymentsRepository.create({
-          bookingId: booking.id,
-          customerId,
-          freelancerId: booking.freelancerId,
-          amount,
-          platformFee,
-          freelancerAmount: amount - platformFee,
-          currency: CURRENCY,
-          status: PaymentStatus.HELD,
-          provider: this.provider.name,
-          providerReference: charge.reference,
-          cardLast4: charge.last4,
-        }),
-      );
-    } catch (error) {
-      // A concurrent request paid first; give this charge back.
-      await this.provider.refund(charge.reference, amount);
-      if (isUniqueViolation(error)) {
+      if (booking.type !== BookingType.APPOINTMENT || !booking.amount) {
+        throw new BadRequestException('This booking has no price to pay');
+      }
+      if (booking.status !== BookingStatus.ACCEPTED) {
+        throw new BadRequestException(
+          'You can pay once the freelancer has accepted the booking',
+        );
+      }
+      if (booking.payment) {
         throw new ConflictException('This booking has already been paid');
       }
-      throw error;
-    }
 
-    await this.notificationsService.create(
-      booking.freelancerId,
-      NotificationType.PAYMENT_RECEIVED,
-      `${booking.customer.fullName} paid ${formatAmount(amount)} for their booking. It's held safely until the job is done.`,
-      booking.id,
-    );
+      const { amount } = booking;
+      const platformFee = Math.round((amount * this.feePercent) / 100);
+      const charge = this.provider.simulateCharge(dto.outcome);
+      const repository = manager.getRepository(Payment);
+      const payment = await repository.save(repository.create({
+        bookingId: booking.id,
+        customerId,
+        freelancerId: booking.freelancerId,
+        amount,
+        platformFee,
+        freelancerAmount: amount - platformFee,
+        currency: CURRENCY,
+        status: PaymentStatus.HELD,
+        provider: this.provider.name,
+        providerReference: charge.reference,
+        cardLast4: charge.last4,
+      }));
 
-    return toPaymentSummary(payment);
+      await this.notificationsService.create(
+        booking.freelancerId,
+        NotificationType.PAYMENT_RECEIVED,
+        `${booking.customer.fullName} made a test payment of ${formatAmount(amount)} for their booking.`,
+        booking.id,
+        manager,
+      );
+      return toPaymentSummary(payment);
+    });
   }
 
   async release(customerId: string, bookingId: string) {
-    const booking = await this.bookingsRepository.findOne({
-      where: { id: bookingId },
-      relations: ['customer', 'payment'],
+    return this.withLockedBooking(bookingId, async (booking, manager) => {
+      if (booking.customerId !== customerId) {
+        throw new ForbiddenException('This booking does not belong to you');
+      }
+      const payment = booking.payment;
+      if (booking.status !== BookingStatus.ACCEPTED || !payment || !OPEN_STATUSES.includes(payment.status)) {
+        throw new BadRequestException('There is no held payment to release');
+      }
+
+      const released = await this.settleRelease(payment, manager);
+      await this.notificationsService.create(
+        booking.freelancerId,
+        NotificationType.PAYMENT_RELEASED,
+        `${booking.customer.fullName} released a test payment of ${formatAmount(payment.freelancerAmount)} to you`,
+        booking.id,
+        manager,
+      );
+      return toPaymentSummary(released);
     });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
-    }
-    if (booking.customerId !== customerId) {
-      throw new ForbiddenException('This booking does not belong to you');
-    }
-    if (
-      booking.status !== BookingStatus.ACCEPTED ||
-      !booking.payment ||
-      !OPEN_STATUSES.includes(booking.payment.status)
-    ) {
-      throw new BadRequestException('There is no held payment to release');
-    }
-
-    await this.settleRelease(booking.payment);
-    await this.notificationsService.create(
-      booking.freelancerId,
-      NotificationType.PAYMENT_RELEASED,
-      `${booking.customer.fullName} released ${formatAmount(booking.payment.freelancerAmount)} to you`,
-      booking.id,
-    );
-
-    return toPaymentSummary(await this.findForBooking(booking.id));
   }
 
   // Starts the customer's review window once the freelancer marks the job done.
   async startReviewPeriod(bookingId: string, manager: EntityManager): Promise<Date> {
     const autoReleaseAt = new Date(Date.now() + this.reviewDays * DAY_MS);
     const result = await manager.getRepository(Payment).update(
-      { bookingId, status: PaymentStatus.HELD },
+      { bookingId, status: PaymentStatus.HELD, provider: this.provider.name },
       { autoReleaseAt },
     );
     if (!result.affected) {
@@ -219,96 +165,76 @@ export class PaymentsService {
 
   async dispute(customerId: string, bookingId: string, dto: DisputePaymentDto) {
     await this.releaseOverdue({ customerId });
-    const booking = await this.bookingsRepository.findOne({
-      where: { id: bookingId },
-      relations: ['customer', 'payment'],
-    });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
-    }
-    if (booking.customerId !== customerId) {
-      throw new ForbiddenException('This booking does not belong to you');
-    }
-    const payment = booking.payment;
-    if (!payment || payment.status !== PaymentStatus.HELD) {
-      throw new BadRequestException(
-        payment?.status === PaymentStatus.DISPUTED
-          ? 'You have already reported a problem with this booking'
-          : 'There is no held payment to dispute',
-      );
-    }
-    if (!booking.workCompletedAt) {
-      throw new BadRequestException(
-        'The job is not marked as done yet. You can cancel the booking for a refund instead.',
-      );
-    }
+    return this.withLockedBooking(bookingId, async (booking, manager) => {
+      if (booking.customerId !== customerId) {
+        throw new ForbiddenException('This booking does not belong to you');
+      }
+      const payment = booking.payment;
+      if (!payment || payment.status !== PaymentStatus.HELD) {
+        throw new BadRequestException(
+          payment?.status === PaymentStatus.DISPUTED
+            ? 'You have already reported a problem with this booking'
+            : 'There is no held payment to dispute',
+        );
+      }
+      if (!booking.workCompletedAt) {
+        throw new BadRequestException(
+          'The job is not marked as done yet. You can cancel the booking for a refund instead.',
+        );
+      }
 
-    const autoReleaseAt = new Date(Date.now() + this.disputeDays * DAY_MS);
-    const result = await this.paymentsRepository.update(
-      { id: payment.id, status: PaymentStatus.HELD },
-      {
+      const autoReleaseAt = new Date(Date.now() + this.disputeDays * DAY_MS);
+      const disputeReason = dto.reason.trim();
+      const disputed = await this.updateMockPayment(payment, {
         status: PaymentStatus.DISPUTED,
         disputedAt: new Date(),
-        disputeReason: dto.reason.trim(),
+        disputeReason,
         autoReleaseAt,
-      },
-    );
-    if (!result.affected) {
-      throw new ConflictException('This payment has already been settled');
-    }
+      }, manager);
 
-    await this.notificationsService.create(
-      booking.freelancerId,
-      NotificationType.PAYMENT_DISPUTED,
-      `${booking.customer.fullName} reported a problem: "${dto.reason.trim()}". Sort it out with them or refund them. Otherwise the payment is released to you on ${autoReleaseAt.toLocaleDateString('sv-SE')}.`,
-      booking.id,
-    );
-
-    return toPaymentSummary(await this.findForBooking(booking.id));
-  }
-
-  // Freelancer gives the money back, e.g. to settle a reported problem.
-  async refundByFreelancer(freelancerId: string, bookingId: string) {
-    const booking = await this.bookingsRepository.findOne({
-      where: { id: bookingId },
-      relations: ['freelancer', 'payment'],
-    });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
-    }
-    if (booking.freelancerId !== freelancerId) {
-      throw new ForbiddenException('This booking does not belong to you');
-    }
-    if (!booking.payment || !OPEN_STATUSES.includes(booking.payment.status)) {
-      throw new BadRequestException('There is no held payment to refund');
-    }
-
-    await this.refundPayment(booking.payment, OPEN_STATUSES);
-    await this.bookingsRepository.update(
-      { id: booking.id },
-      { status: BookingStatus.CANCELLED },
-    );
-    await this.notificationsService.create(
-      booking.customerId,
-      NotificationType.PAYMENT_REFUNDED,
-      `${booking.freelancer.fullName} refunded your payment of ${formatAmount(booking.payment.amount)}`,
-      booking.id,
-    );
-
-    return toPaymentSummary(await this.findForBooking(booking.id));
-  }
-
-  // Returns true when a held payment was refunded.
-  async refundIfHeld(bookingId: string, manager: EntityManager): Promise<boolean> {
-    const repository = manager.getRepository(Payment);
-    const payment = await repository.findOne({ where: { bookingId } });
-    if (!payment || payment.status !== PaymentStatus.HELD) return false;
-    if (this.provider.name !== 'mock' || payment.provider !== 'mock') {
-      throw new ConflictException(
-        'Real payment refunds are not supported by the cancellation flow',
+      await this.notificationsService.create(
+        booking.freelancerId,
+        NotificationType.PAYMENT_DISPUTED,
+        `${booking.customer.fullName} reported a problem: "${disputeReason}". Sort it out with them or refund the test payment. Otherwise it is released on ${autoReleaseAt.toLocaleDateString('sv-SE')}.`,
+        booking.id,
+        manager,
       );
-    }
-    await this.refundPayment(payment, [PaymentStatus.HELD], repository);
+      return toPaymentSummary(disputed);
+    });
+  }
+
+  // Freelancer refunds the test payment, e.g. to settle a reported problem.
+  async refundByFreelancer(freelancerId: string, bookingId: string) {
+    return this.withLockedBooking(bookingId, async (booking, manager) => {
+      if (booking.freelancerId !== freelancerId) {
+        throw new ForbiddenException('This booking does not belong to you');
+      }
+      const payment = booking.payment;
+      if (booking.status !== BookingStatus.ACCEPTED || !payment || !OPEN_STATUSES.includes(payment.status)) {
+        throw new BadRequestException('There is no held payment to refund');
+      }
+
+      const refunded = await this.refundPayment(payment, manager);
+      await manager.getRepository(Booking).update(
+        { id: booking.id },
+        { status: BookingStatus.CANCELLED },
+      );
+      await this.notificationsService.create(
+        booking.customerId,
+        NotificationType.PAYMENT_REFUNDED,
+        `${booking.freelancer.fullName} refunded your test payment of ${formatAmount(payment.amount)}`,
+        booking.id,
+        manager,
+      );
+      return toPaymentSummary(refunded);
+    });
+  }
+
+  // Caller already holds the booking row lock.
+  async refundIfHeld(bookingId: string, manager: EntityManager): Promise<boolean> {
+    const payment = await manager.getRepository(Payment).findOne({ where: { bookingId } });
+    if (!payment || payment.status !== PaymentStatus.HELD) return false;
+    await this.refundPayment(payment, manager);
     return true;
   }
 
@@ -320,77 +246,104 @@ export class PaymentsService {
   async releaseOverdue(
     scope: { freelancerId?: string; customerId?: string } = {},
   ): Promise<number> {
+    const now = new Date();
     const overdue = await this.paymentsRepository.find({
       where: {
         ...scope,
         status: In(OPEN_STATUSES),
-        autoReleaseAt: LessThanOrEqual(new Date()),
+        autoReleaseAt: LessThanOrEqual(now),
+        provider: this.provider.name,
       },
-      relations: ['booking', 'booking.customer'],
+      select: { bookingId: true },
     });
 
     let released = 0;
-    for (const payment of overdue) {
-      try {
-        await this.settleRelease(payment);
-      } catch (error) {
-        if (error instanceof ConflictException) continue;
-        throw error;
-      }
-      released++;
-      const amount = formatAmount(payment.freelancerAmount);
-      await this.notificationsService.create(
-        payment.freelancerId,
-        NotificationType.PAYMENT_RELEASED,
-        `${amount} from ${payment.booking.customer.fullName} was released to you automatically`,
-        payment.bookingId,
-      );
-      await this.notificationsService.create(
-        payment.customerId,
-        NotificationType.PAYMENT_RELEASED,
-        `Your payment of ${formatAmount(payment.amount)} was released to the freelancer automatically`,
-        payment.bookingId,
-      );
+    for (const candidate of overdue) {
+      const changed = await this.withLockedBooking(candidate.bookingId, async (booking, manager) => {
+        const payment = booking.payment;
+        if (
+          booking.status !== BookingStatus.ACCEPTED ||
+          !payment ||
+          !OPEN_STATUSES.includes(payment.status) ||
+          !payment.autoReleaseAt ||
+          payment.autoReleaseAt > now
+        ) return false;
+
+        await this.settleRelease(payment, manager);
+        const amount = formatAmount(payment.freelancerAmount);
+        await this.notificationsService.create(
+          payment.freelancerId,
+          NotificationType.PAYMENT_RELEASED,
+          `A test payment of ${amount} from ${booking.customer.fullName} was released to you automatically`,
+          booking.id,
+          manager,
+        );
+        await this.notificationsService.create(
+          payment.customerId,
+          NotificationType.PAYMENT_RELEASED,
+          `Your test payment of ${formatAmount(payment.amount)} was released to the freelancer automatically`,
+          booking.id,
+          manager,
+        );
+        return true;
+      });
+      if (changed) released++;
     }
     return released;
   }
 
-  private async settleRelease(payment: Payment) {
-    // Conditional update so a payment can only be settled once.
-    const result = await this.paymentsRepository.update(
-      { id: payment.id, status: In(OPEN_STATUSES) },
+  private async settleRelease(payment: Payment, manager: EntityManager) {
+    const released = await this.updateMockPayment(
+      payment,
       { status: PaymentStatus.RELEASED, releasedAt: new Date() },
+      manager,
     );
-    if (!result.affected) {
-      throw new ConflictException('This payment has already been settled');
-    }
-    await this.bookingsRepository.update(
+    await manager.getRepository(Booking).update(
       { id: payment.bookingId },
       { status: BookingStatus.COMPLETED },
     );
+    return released;
   }
 
-  private async refundPayment(
-    payment: Payment,
-    from: PaymentStatus[],
-    repository = this.paymentsRepository,
-  ) {
-    const result = await repository.update(
-      { id: payment.id, status: In(from) },
+  private refundPayment(payment: Payment, manager: EntityManager) {
+    return this.updateMockPayment(
+      payment,
       { status: PaymentStatus.REFUNDED, refundedAt: new Date() },
+      manager,
     );
-    if (!result.affected) {
-      throw new ConflictException('This payment has already been settled');
+  }
+
+  private async updateMockPayment(
+    payment: Payment,
+    changes: Partial<Payment>,
+    manager: EntityManager,
+  ) {
+    if (payment.provider !== this.provider.name) {
+      throw new ConflictException('Only test payments can be updated');
     }
-    try {
-      await this.provider.refund(payment.providerReference, payment.amount);
-    } catch (error) {
-      await repository.update(
-        { id: payment.id },
-        { status: payment.status, refundedAt: null },
-      );
-      throw error;
-    }
+    await manager.getRepository(Payment).update({ id: payment.id }, changes);
+    return { ...payment, ...changes };
+  }
+
+  private withLockedBooking<T>(
+    bookingId: string,
+    work: (booking: Booking, manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    return this.bookingsRepository.manager.transaction(async (manager) => {
+      // Take the booking lock before touching payments, like cancellation and completion.
+      const repository = manager.getRepository(Booking);
+      const locked = await repository.findOne({
+        where: { id: bookingId },
+        select: { id: true },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new NotFoundException('Booking not found');
+      const booking = await repository.findOneOrFail({
+        where: { id: bookingId },
+        relations: ['customer', 'freelancer', 'payment'],
+      });
+      return work(booking, manager);
+    });
   }
 
   async earnings(freelancerId: string) {

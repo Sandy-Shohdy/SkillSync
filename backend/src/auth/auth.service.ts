@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   UnauthorizedException,
@@ -10,10 +11,19 @@ import { Repository } from 'typeorm';
 import { User, UserRole } from '../users/entities/user.entity';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
+import { SESSION_LIFETIME_SECONDS } from './jwt-config.module';
 
 const SALT_ROUNDS = 10;
+// Public dummy digest with the same cost as stored passwords.
+const DUMMY_PASSWORD_HASH = '$2b$10$Xe2YhIrJxzS8QPTrFW5D8.W0o8UVIlKPLLoPvB.tdyQuKHMjmjobi';
 
 export type SafeUser = Omit<User, 'passwordHash'>;
+
+export interface AuthResponse {
+  user: SafeUser;
+  accessToken: string;
+  expiresAt: number;
+}
 
 @Injectable()
 export class AuthService {
@@ -22,7 +32,11 @@ export class AuthService {
     private readonly jwtService: JwtService,
   ) {}
 
-  async signup(dto: SignupDto): Promise<{ user: SafeUser; accessToken: string }> {
+  async signup(dto: SignupDto): Promise<AuthResponse> {
+    if (Buffer.byteLength(dto.password, 'utf8') > 72) {
+      throw new BadRequestException('Password is too long. Use 72 bytes or fewer.');
+    }
+
     const existing = await this.usersRepository.findOne({
       where: { email: dto.email },
     });
@@ -50,28 +64,33 @@ export class AuthService {
     return this.buildAuthResponse(saved);
   }
 
-  async login(dto: LoginDto): Promise<{ user: SafeUser; accessToken: string }> {
+  async login(dto: LoginDto): Promise<AuthResponse> {
     const user = await this.usersRepository.findOne({
       where: { email: dto.email },
     });
-    if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) {
+    const matchesPassword = await bcrypt.compare(
+      dto.password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
+    if (!user || !matchesPassword) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
     return this.buildAuthResponse(user);
   }
 
-  private async buildAuthResponse(
-    user: User,
-  ): Promise<{ user: SafeUser; accessToken: string }> {
+  private async buildAuthResponse(user: User): Promise<AuthResponse> {
+    const iat = Math.floor(Date.now() / 1000);
     const { passwordHash: _passwordHash, ...safeUser } = user;
+    void _passwordHash;
 
     const accessToken = await this.jwtService.signAsync({
       sub: user.id,
       email: user.email,
       role: user.role,
+      iat,
     });
 
-    return { user: safeUser, accessToken };
+    return { user: safeUser, accessToken, expiresAt: (iat + SESSION_LIFETIME_SECONDS) * 1000 };
   }
 }

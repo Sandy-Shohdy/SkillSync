@@ -15,7 +15,7 @@ export class SignupDto {
   email: string;
 
   @IsString()
-  @MinLength(8)
+  @MinLength(15)
   password: string;
 
   @IsString()

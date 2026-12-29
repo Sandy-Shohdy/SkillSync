@@ -12,9 +12,9 @@ const { PaymentsService } = require('../src/payments/payments.service');
 const { MockPaymentProvider } = require('../src/payments/payment-provider');
 const { ConfigService } = require('@nestjs/config');
 
-test('PostgreSQL serializes booking responses and cancellations', {
+test('PostgreSQL booking and test payment transactions', {
   skip: !process.env.TEST_DATABASE_URL && 'TEST_DATABASE_URL is not set',
-}, async () => {
+}, async (t) => {
   const schema = `booking_test_${randomUUID().replace(/-/g, '')}`;
   const dataSource = new DataSource({
     type: 'postgres',
@@ -307,6 +307,90 @@ test('PostgreSQL serializes booking responses and cancellations', {
     await assert.rejects(cancellingService.cancel(customer.id, externalPayment.id), { status: 409 });
     assert.equal((await bookings.findOneByOrFail({ id: externalPayment.id })).status, BookingStatus.ACCEPTED);
     assert.equal((await dataSource.getRepository(Payment).findOneByOrFail({ bookingId: externalPayment.id })).status, PaymentStatus.HELD);
+
+    await t.test('serializes competing test charges and keeps the calculation server-side', async () => {
+      const booking = await bookings.save({
+        freelancerId: freelancer.id, customerId: customer.id, type: BookingType.APPOINTMENT,
+        status: BookingStatus.ACCEPTED, date: '2030-11-01', time: '09:00', hours: 1, amount: 12000,
+      });
+      await assert.rejects(paymentsService.pay(customer.id, booking.id, { outcome: 'declined' }), { status: 402 });
+      assert.equal(await paymentsService.findForBooking(booking.id), null);
+      const attempts = await Promise.allSettled([
+        paymentsService.pay(customer.id, booking.id, { outcome: 'success' }),
+        paymentsService.pay(customer.id, booking.id, { outcome: 'success' }),
+      ]);
+      assert.equal(attempts.filter(({ status }) => status === 'fulfilled').length, 1);
+      assert.equal(attempts.filter((attempt) => attempt.status === 'rejected' && attempt.reason.status === 409).length, 1);
+      const payment = await paymentsService.findForBooking(booking.id);
+      assert.equal(payment.status, PaymentStatus.HELD);
+      assert.equal(payment.amount, 12000);
+      assert.equal(payment.currency, 'SEK');
+      assert.equal((await notifications.findBy({ bookingId: booking.id })).length, 1);
+    });
+
+    await t.test('does not record a charge when cancellation wins the booking lock', async () => {
+      const booking = await bookings.save({
+        freelancerId: freelancer.id, customerId: customer.id, type: BookingType.APPOINTMENT,
+        status: BookingStatus.ACCEPTED, date: '2030-11-02', time: '09:00', hours: 1, amount: 12000,
+      });
+      const lock = dataSource.createQueryRunner();
+      await lock.connect();
+      await lock.startTransaction();
+      let paymentResult;
+      try {
+        await lock.manager.getRepository(Booking).update(booking.id, { status: BookingStatus.CANCELLED });
+        const [{ pid }] = await lock.query('SELECT pg_backend_pid() AS pid');
+        paymentResult = paymentsService.pay(customer.id, booking.id, { outcome: 'success' })
+          .then((value) => ({ value }), (error) => ({ error }));
+        assert.equal(await waitForBlocked(pid), true);
+        await lock.commitTransaction();
+      } finally {
+        if (lock.isTransactionActive) await lock.rollbackTransaction();
+        await lock.release();
+        if (paymentResult) assert.equal((await paymentResult).error?.status, 400);
+      }
+      assert.equal(await paymentsService.findForBooking(booking.id), null);
+      assert.equal((await notifications.findBy({ bookingId: booking.id })).length, 0);
+    });
+
+    await t.test('release and cancellation cannot both settle a held payment', async () => {
+      const booking = await createPaidBooking('2030-11-03');
+      const results = await Promise.allSettled([
+        paymentsService.release(customer.id, booking.id),
+        cancellingService.cancel(customer.id, booking.id),
+      ]);
+      assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+      assert.equal(results.filter((attempt) => attempt.status === 'rejected' && attempt.reason.status === 400).length, 1);
+      const saved = await bookings.findOneByOrFail({ id: booking.id });
+      const released = saved.status === BookingStatus.COMPLETED;
+      const payment = await paymentsService.findForBooking(booking.id);
+      assert.equal(saved.status, released ? BookingStatus.COMPLETED : BookingStatus.CANCELLED);
+      assert.equal(payment.status, released ? PaymentStatus.RELEASED : PaymentStatus.REFUNDED);
+      assert.deepEqual(
+        (await notifications.findBy({ bookingId: booking.id })).map(({ type }) => type),
+        [released ? 'payment_released' : 'booking_cancelled'],
+      );
+    });
+
+    await t.test('preserves the review, dispute, refund, and automatic release flows', async () => {
+      const disputed = await createPaidBooking('2030-11-04');
+      await cancellingService.markCompleted(freelancer.id, disputed.id);
+      const report = await paymentsService.dispute(customer.id, disputed.id, { reason: 'Test dispute' });
+      assert.equal(report.status, PaymentStatus.DISPUTED);
+      assert.equal((await paymentsService.refundByFreelancer(freelancer.id, disputed.id)).status, PaymentStatus.REFUNDED);
+      assert.equal((await bookings.findOneByOrFail({ id: disputed.id })).status, BookingStatus.CANCELLED);
+
+      const overdue = await createPaidBooking('2030-11-05');
+      await cancellingService.markCompleted(freelancer.id, overdue.id);
+      await dataSource.getRepository(Payment).update(
+        { bookingId: overdue.id }, { autoReleaseAt: new Date(0) },
+      );
+      const releases = await Promise.all([paymentsService.releaseOverdue(), paymentsService.releaseOverdue()]);
+      assert.equal(releases[0] + releases[1], 1);
+      assert.equal((await bookings.findOneByOrFail({ id: overdue.id })).status, BookingStatus.COMPLETED);
+      assert.equal((await paymentsService.findForBooking(overdue.id)).status, PaymentStatus.RELEASED);
+      assert.equal(await notifications.countBy({ bookingId: overdue.id, type: 'payment_released' }), 2);
+    });
   } finally {
     if (schemaCreated) await dataSource.query(`DROP SCHEMA "${schema}" CASCADE`);
     await dataSource.destroy();

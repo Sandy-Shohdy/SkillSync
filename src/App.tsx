@@ -1,6 +1,6 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "./context/ThemeContext.tsx";
-import { AuthProvider } from "./context/AuthContext.tsx";
+import { AuthProvider } from "./context/AuthProvider";
 import { NotificationsProvider } from "./context/NotificationsContext.tsx";
 import Login from "./Pages/Auth/Login.tsx";
 import Signup from "./Pages/Auth/Signup.tsx";

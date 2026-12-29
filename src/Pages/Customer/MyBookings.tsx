@@ -151,7 +151,7 @@ export default function MyBookings() {
           My Bookings
         </h1>
         <p className="text-gray-500 dark:text-gray-400 text-sm mb-6">
-          Services you've requested.
+          Services you've requested. All payments and refunds shown here are simulated.
         </p>
 
         {cancelError && (
@@ -262,12 +262,11 @@ export default function MyBookings() {
                         <span
                           className={`px-2 py-0.5 rounded-full text-xs font-semibold ${PAYMENT_STATUS_STYLES[booking.payment.status]}`}
                         >
-                          {PAYMENT_STATUS_LABELS[booking.payment.status]} ·
-                          card •••• {booking.payment.cardLast4}
+                          Test payment: {PAYMENT_STATUS_LABELS[booking.payment.status]}
                         </span>
                       ) : booking.status === "pending" ? (
                         <span className="text-xs text-gray-500 dark:text-gray-400">
-                          Pay after the freelancer accepts
+                          Test payment available after acceptance
                         </span>
                       ) : null}
                     </div>
@@ -309,7 +308,7 @@ export default function MyBookings() {
                         onClick={() => setPayingBooking(booking)}
                         className="w-full mt-3 py-2 rounded-lg bg-amber-500 text-gray-900 text-sm font-semibold hover:bg-amber-600 transition"
                       >
-                        Pay {formatMoney(booking.amount, booking.currency)}
+                        Test payment: {formatMoney(booking.amount, booking.currency)}
                       </button>
                     )}
 
@@ -367,9 +366,11 @@ export default function MyBookings() {
           currency={payingBooking.currency}
           freelancerName={payingBooking.freelancer.fullName}
           onClose={() => setPayingBooking(null)}
-          onPay={async (payload) => {
-            await payForBooking(user.token, payingBooking.id, payload);
-            await refreshBookings().catch(() => {});
+          onPay={async (outcome) => {
+            const payment = await payForBooking(user.token, payingBooking.id, outcome);
+            setBookings((prev) => prev?.map((booking) =>
+              booking.id === payingBooking.id ? { ...booking, payment } : booking,
+            ) ?? prev);
           }}
         />
       )}

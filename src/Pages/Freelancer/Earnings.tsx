@@ -65,10 +65,9 @@ export default function Earnings() {
           Earnings
         </h1>
         <p className="text-gray-500 dark:text-gray-400 text-sm mb-6">
-          Customers pay through SkillSync. Each payment is held until the
-          customer confirms the job is done.
+          These are test earnings. No money is transferred.
           {earnings &&
-            ` A ${earnings.feePercent}% platform fee is deducted from each payment.`}
+            ` Test payments include a simulated ${earnings.feePercent}% platform fee.`}
         </p>
 
         {error ? (
