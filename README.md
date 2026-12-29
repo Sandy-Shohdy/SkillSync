@@ -170,6 +170,10 @@ All routes are prefixed with the API origin. Everything except signup, login, an
 | `GET /notifications` | JWT | Your notification inbox |
 | `PATCH /notifications/:id/read`, `PATCH /notifications/read-all` | JWT | Mark notifications read |
 
+Appointment requests require a valid `date` in `YYYY-MM-DD` format, a `time`
+in 24-hour `HH:MM` format, and `hours` from 1 to 12. Callback inquiries do
+not require these fields.
+
 ## Deployment
 
 This project deploys as two Vercel projects from the same repository, plus a Neon database. All three are on free plans.

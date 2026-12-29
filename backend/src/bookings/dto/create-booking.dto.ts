@@ -1,5 +1,6 @@
 import {
   IsDateString,
+  IsDefined,
   IsEnum,
   IsInt,
   IsOptional,
@@ -9,8 +10,13 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from "class-validator";
 import { BookingType } from "../entities/booking.entity";
+
+function validateAppointmentField(booking: CreateBookingDto, value: unknown) {
+  return booking.type !== BookingType.INQUIRY || value != null;
+}
 
 export class CreateBookingDto {
   @IsUUID()
@@ -20,18 +26,24 @@ export class CreateBookingDto {
   @IsEnum(BookingType)
   type?: BookingType;
 
-  @IsOptional()
-  @IsDateString()
+  @ValidateIf(validateAppointmentField)
+  @IsDefined()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: "date must be in YYYY-MM-DD format",
+  })
+  @IsDateString({ strict: true })
   date?: string;
 
-  @IsOptional()
+  @ValidateIf(validateAppointmentField)
+  @IsDefined()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, {
     message: "time must be in HH:MM format",
   })
   time?: string;
 
   // Required for appointments; used to price the booking.
-  @IsOptional()
+  @ValidateIf(validateAppointmentField)
+  @IsDefined()
   @IsInt()
   @Min(1)
   @Max(12)
