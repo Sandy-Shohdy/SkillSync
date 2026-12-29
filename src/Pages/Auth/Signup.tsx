@@ -30,7 +30,14 @@ export default function Signup() {
       {error ? <p role="alert">{error}</p> : <p role="status">Loading sign-up options...</p>}
     </AccountPage>
   );
-  if (!options.emailLinks) return <SignupForm />;
+  if (!options.emailLinks) {
+    if (!options.pilotOnly) return <SignupForm />;
+    return (
+      <AccountPage title="Pilot signup is closed">
+        <p>SkillSync is not accepting new pilot accounts yet.</p>
+      </AccountPage>
+    );
+  }
 
   const params = new URLSearchParams(hash.slice(1));
   const token = params.get("token");

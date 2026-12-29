@@ -60,6 +60,21 @@ test('wrong passwords and unknown accounts return the same sign-in error', async
   await assert.rejects(unknown.login({ ...signup, password: 'skillsync-dummy-password' }), error);
 });
 
+test('a staging pilot with no invitations stays closed without a mail provider', async () => {
+  const config = new ConfigService({ PILOT_ONLY: 'true' });
+  const policy = new AccountPolicy(config);
+  const mail = new AuthMailService(config, policy);
+  const auth = new AuthService({
+    find: async () => [{ email: signup.email, emailVerifiedAt: new Date(), passwordHash: await bcrypt.hash(signup.password, 10) }],
+  }, {}, {}, mail, policy);
+
+  assert.deepEqual(auth.options(), { emailLinks: false, pilotOnly: true });
+  assert.equal(policy.canUseAccount({ email: signup.email, emailVerifiedAt: new Date() }), false);
+  await assert.rejects(auth.signup(signup), { status: 403 });
+  await assert.rejects(auth.login(signup), { status: 401 });
+  await assert.rejects(auth.requestLink('signup', signup.email), { status: 503 });
+});
+
 test('requires email setup in pilot mode and uses the configured frontend origin for account links', async (t) => {
   const config = new ConfigService({
     RESEND_API_KEY: `placeholder-${randomBytes(8).toString('hex')}`,

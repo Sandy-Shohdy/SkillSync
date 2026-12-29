@@ -14,7 +14,7 @@ export class AuthMailService {
     const key = config.get<string>('RESEND_API_KEY')?.trim();
     const from = config.get<string>('AUTH_EMAIL_FROM')?.trim();
     const origin = config.get<string>('AUTH_WEB_ORIGIN')?.trim();
-    if (!key && !from && !origin && !policy.pilotOnly) return;
+    if (!key && !from && !origin && !policy.hasInvites) return;
     if (!key || !from || !origin) {
       throw new Error('Set RESEND_API_KEY, AUTH_EMAIL_FROM and AUTH_WEB_ORIGIN together (required for the pilot)');
     }

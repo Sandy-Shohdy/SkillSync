@@ -23,13 +23,15 @@ export class AccountPolicy {
       }
       this.invited = new Set(emails);
     }
-    if (flag === 'true' && !this.invited) {
-      throw new Error('PILOT_INVITED_EMAILS is required when PILOT_ONLY=true');
-    }
+    if (flag === 'true' && !this.invited) this.invited = new Set();
   }
 
   get pilotOnly(): boolean {
     return this.invited !== undefined;
+  }
+
+  get hasInvites(): boolean {
+    return Boolean(this.invited?.size);
   }
 
   allows(email: string): boolean {

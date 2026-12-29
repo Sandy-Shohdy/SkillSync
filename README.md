@@ -209,7 +209,7 @@ To turn on verification and recovery, set these **backend-only** variables:
 | `AUTH_EMAIL_FROM` | Sender on that verified domain |
 | `AUTH_WEB_ORIGIN` | Exact frontend HTTPS origin (loopback HTTP is allowed in development) |
 | `PILOT_ONLY` | `true` for the invite-only pilot |
-| `PILOT_INVITED_EMAILS` | Comma-separated email addresses of your pilot participants; setting a list activates pilot restrictions |
+| `PILOT_INVITED_EMAILS` | Comma-separated email addresses of your pilot participants; setting a list activates pilot restrictions. Leave empty with `PILOT_ONLY=true` to keep the pilot closed. |
 
 With no email configuration and no pilot list, a local demo can still create an
 account directly, but email recovery is unavailable. With email enabled, new
@@ -218,6 +218,10 @@ expire after 30 minutes. Invited users with older accounts can verify their
 mailbox by following **Forgot password?**. Keep the Resend key and allowlist
 out of source control. Leave click tracking off for account emails and inspect
 provider delivery logs if links don't arrive.
+
+With `PILOT_ONLY=true` and no invites, signup and sign-in stay closed, and no
+email provider is needed. Add the invite list and all three email variables
+together before opening the pilot.
 
 **Run the pilot on separate staging deployments and a disposable database:**
 
@@ -237,9 +241,8 @@ provider delivery logs if links don't arrive.
    work is marked done and verify the simulated refund. Check a callback inquiry
    separately. Record blockers and decide who handles missed bookings, privacy
    requests, and complaints before expanding the group.
-4. To stop the pilot, take the staging deployment offline. Remove addresses
-   to withdraw access on redeploy; to pause when no one should have access,
-   stop the deployment rather than disabling the invite restriction.
+4. To pause the pilot, keep `PILOT_ONLY=true`, clear the invite list, and
+   redeploy. Remove individual addresses to withdraw their access on redeploy.
 
 ### Stripe Connect payment sandbox (Sweden / SEK)
 
@@ -314,11 +317,26 @@ This project deploys as two Vercel projects from the same repository, plus a Neo
 
 ### Staging deployment
 
-Use the `staging` Git branch with [branch-scoped Vercel Preview deployments](https://vercel.com/kb/guide/set-up-a-staging-environment-on-vercel#setting-up-a-branch-based-staging-workflow), available on Hobby. Keep `main` as the existing projects' Production Branch. Before pushing `staging`, check both projects' Preview settings and scope the staging variables to that branch. Do not copy production secrets or use `vercel --prod` to create the preview.
+SkillSync staging uses two dedicated Vercel projects (`skillsync-staging-api`
+and `skillsync-staging-web`) and an empty, separate Neon project
+(`skillsync-staging`). Deploy committed source from the `staging` Git branch
+only. Scope the environment variables and deployment commands to these named
+staging projects. Their default deployment environment is named **Production**
+in Vercel; that label applies only to the staging projects. The real production
+projects stay on `main` and use separate credentials.
 
-- Use an empty staging database or a [schema-only Neon branch](https://neon.com/docs/guides/branching-schema-only). Verify the branch before running the migration with its direct connection.
-- Point the backend Preview's `DATABASE_URL` at that staging database and set a separate `JWT_SECRET`, `NODE_ENV=production`, `PILOT_ONLY=true`, and the [pilot email settings](#account-security-and-invite-only-pilot). Set `AUTH_WEB_ORIGIN` to the stable staging frontend URL and set the frontend Preview's `VITE_API_URL` to the stable staging API URL. Use only staging URLs, not production URLs.
-- After deployment, check that the staging API's `/auth/options` reports `pilotOnly: true` and `emailLinks: true`, and that a signed-out request to `/freelancers` returns `401`. Then follow the pilot checklist above before inviting testers.
+- Verify the Neon project and the database name before using the direct
+  connection to apply the migration. Keep the staging API's `DATABASE_URL`
+  and `JWT_SECRET` separate from any production values.
+- Set `NODE_ENV=production` and `PILOT_ONLY=true` in the staging API. Leave
+  email variables and the invite list unset for a closed deployment. Set the
+  staging frontend's `VITE_API_URL` to the staging API URL.
+- After deployment, check that the staging API's `/auth/options` reports
+  `pilotOnly: true` and that a signed-out request to `/freelancers` returns
+  `401`. When opening enrollment, add the [pilot email settings](#account-security-and-invite-only-pilot),
+  set `AUTH_WEB_ORIGIN` to the staging frontend URL, and redeploy the staging
+  API. Confirm `/auth/options` then reports `emailLinks: true` and test
+  delivery before inviting testers.
 
 `NODE_ENV=production` turns off TypeORM's auto-sync. Apply reviewed schema
 migrations before deploying entity changes; do not run development auto-sync
