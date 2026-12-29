@@ -10,6 +10,8 @@ import { Booking } from './bookings/entities/booking.entity';
 import { Notification } from './notifications/entities/notification.entity';
 import { Payment } from './payments/entities/payment.entity';
 import { PaymentsModule } from './payments/payments.module';
+import { AuthRateLimit } from './auth/auth-rate-limit.entity';
+import { AuthToken } from './auth/auth-token.entity';
 
 // Accepts a bare URL or Neon's copied `psql 'postgresql://...'` command.
 function resolveDatabaseUrl(raw: string | undefined): string | undefined {
@@ -48,7 +50,7 @@ function resolveDatabaseUrl(raw: string | undefined): string | undefined {
                 password: config.get<string>('DB_PASSWORD'),
                 database: config.get<string>('DB_NAME', 'skillsync'),
               }),
-          entities: [User, Booking, Notification, Payment],
+          entities: [User, Booking, Notification, Payment, AuthRateLimit, AuthToken],
           synchronize: config.get<string>('NODE_ENV') !== 'production',
         };
       },

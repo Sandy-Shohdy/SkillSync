@@ -39,12 +39,46 @@ export interface SignupPayload {
   password: string;
   fullName: string;
   role: UserRole;
+  verificationToken?: string;
   phone?: string;
   bio?: string;
   category?: string;
   pricePerHour?: number;
   skills?: string[];
   location?: string;
+}
+
+export async function getAuthOptions() {
+  const response = await fetch(`${API_URL}/auth/options`);
+  const options = await parseJsonOrThrow<{ emailLinks: boolean; pilotOnly: boolean } | null>(response);
+  if (typeof options?.emailLinks !== "boolean" || typeof options.pilotOnly !== "boolean") {
+    throw new Error("Could not load sign-up options. Reload to try again.");
+  }
+  return options;
+}
+
+export async function requestAccountLink(kind: "signup" | "reset", email: string) {
+  const route = kind === "signup" ? "signup-link" : "password-reset-link";
+  const response = await fetch(`${API_URL}/auth/${route}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const result = await parseJsonOrThrow<{ message: string } | null>(response);
+  if (response.status !== 202 || typeof result?.message !== "string") {
+    throw new Error("Could not request an email link. Try again.");
+  }
+  return result;
+}
+
+export async function resetPassword(token: string, password: string): Promise<void> {
+  const response = await fetch(`${API_URL}/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, password }),
+  });
+  if (!response.ok) await parseJsonOrThrow(response);
+  if (response.status !== 204) throw new Error("Could not confirm the password reset. Try again.");
 }
 
 export async function signup(payload: SignupPayload): Promise<AuthResponse> {
@@ -126,8 +160,10 @@ export interface PublicFreelancer {
   createdAt: string;
 }
 
-export async function getFreelancers(): Promise<PublicFreelancer[]> {
-  const response = await fetch(`${API_URL}/freelancers`);
+export async function getFreelancers(token?: string): Promise<PublicFreelancer[]> {
+  const response = await fetch(`${API_URL}/freelancers`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
   return parseJsonOrThrow<PublicFreelancer[]>(response);
 }
 

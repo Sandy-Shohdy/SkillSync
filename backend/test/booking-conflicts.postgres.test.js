@@ -11,6 +11,7 @@ const { NotificationsService } = require('../src/notifications/notifications.ser
 const { PaymentsService } = require('../src/payments/payments.service');
 const { MockPaymentProvider } = require('../src/payments/payment-provider');
 const { ConfigService } = require('@nestjs/config');
+const demoAccounts = { canUseAccount: () => true };
 
 test('PostgreSQL booking and test payment transactions', {
   skip: !process.env.TEST_DATABASE_URL && 'TEST_DATABASE_URL is not set',
@@ -50,6 +51,7 @@ test('PostgreSQL booking and test payment transactions', {
       users,
       new NotificationsService(notifications),
       {},
+      demoAccounts,
     );
 
     for (let day = 1; day <= 5; day++) {
@@ -80,7 +82,7 @@ test('PostgreSQL booking and test payment transactions', {
     });
     const failingService = new BookingsService(bookings, users, {
       async create() { throw new Error('notification failed'); },
-    }, {});
+    }, {}, demoAccounts);
     await assert.rejects(
       failingService.updateStatus(freelancer.id, pending.id, { status: 'accepted' }),
       /notification failed/,
@@ -135,7 +137,7 @@ test('PostgreSQL booking and test payment transactions', {
       notificationService,
       new ConfigService(),
     );
-    const cancellingService = new BookingsService(bookings, users, notificationService, paymentsService);
+    const cancellingService = new BookingsService(bookings, users, notificationService, paymentsService, demoAccounts);
 
     const originalRefund = paymentsService.refundIfHeld.bind(paymentsService);
     async function waitForBlocked(pid) {
@@ -226,7 +228,7 @@ test('PostgreSQL booking and test payment transactions', {
     });
     const failedCancellation = new BookingsService(bookings, users, {
       async create() { throw new Error('notification failed'); },
-    }, paymentsService);
+    }, paymentsService, demoAccounts);
     await assert.rejects(failedCancellation.cancel(customer.id, paidBooking.id), /notification failed/);
     assert.equal((await bookings.findOneByOrFail({ id: paidBooking.id })).status, BookingStatus.ACCEPTED);
     assert.equal((await dataSource.getRepository(Payment).findOneByOrFail({ id: payment.id })).status, PaymentStatus.HELD);

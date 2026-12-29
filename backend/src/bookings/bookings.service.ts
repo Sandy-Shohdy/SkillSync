@@ -19,6 +19,7 @@ import {
   toPaymentSummary,
 } from '../payments/payments.service';
 import { Payment, PaymentStatus } from '../payments/entities/payment.entity';
+import { AccountPolicy } from '../auth/account-policy';
 
 function toBookingRequest(booking: Booking) {
   return {
@@ -109,13 +110,14 @@ export class BookingsService {
     private readonly usersRepository: Repository<User>,
     private readonly notificationsService: NotificationsService,
     private readonly paymentsService: PaymentsService,
+    private readonly accountPolicy: AccountPolicy,
   ) {}
 
   async create(customerId: string, dto: CreateBookingDto) {
     const freelancer = await this.usersRepository.findOne({
       where: { id: dto.freelancerId, role: UserRole.FREELANCER },
     });
-    if (!freelancer) {
+    if (!freelancer || !this.accountPolicy.canUseAccount(freelancer)) {
       throw new NotFoundException('Freelancer not found');
     }
     const customer = await this.usersRepository.findOne({

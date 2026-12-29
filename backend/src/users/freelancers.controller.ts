@@ -1,7 +1,9 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Header, UseGuards } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User, UserRole } from './entities/user.entity';
+import { JwtAuthGuard, PublicOutsidePilot } from '../auth/jwt-auth.guard';
+import { AccountPolicy } from '../auth/account-policy';
 
 function toPublicFreelancer(user: User) {
   return {
@@ -21,14 +23,18 @@ function toPublicFreelancer(user: User) {
 export class FreelancersController {
   constructor(
     @InjectRepository(User) private readonly usersRepository: Repository<User>,
+    private readonly policy: AccountPolicy,
   ) {}
 
   @Get()
+  @Header('Cache-Control', 'no-store')
+  @PublicOutsidePilot()
+  @UseGuards(JwtAuthGuard)
   async findAll() {
     const freelancers = await this.usersRepository.find({
       where: { role: UserRole.FREELANCER },
       order: { createdAt: 'DESC' },
     });
-    return freelancers.map(toPublicFreelancer);
+    return freelancers.filter((user) => this.policy.canUseAccount(user)).map(toPublicFreelancer);
   }
 }

@@ -1,20 +1,52 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../../components/Navbar";
 import SideRail from "../../components/SideRail";
 import SkillsEditor from "../../components/SkillsEditor";
 import { useAuth } from "../../context/AuthContext";
-import { signup as signupRequest } from "../../lib/api";
+import { getAuthOptions, signup as signupRequest } from "../../lib/api";
 import { CATEGORIES, type CategoryKey } from "../../data/categories";
+import AccountEmailPage, { AccountPage } from "./AccountEmailPage";
 
 type UserRole = "customer" | "freelancer";
 
 export default function Signup() {
+  const { hash } = useLocation();
+  const [options, setOptions] = useState<Awaited<ReturnType<typeof getAuthOptions>>>();
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getAuthOptions().then((result) => {
+      if (active) setOptions(result);
+    }).catch((error: unknown) => {
+      if (active) setError(error instanceof Error ? error.message : "Could not load sign-up. Reload to try again.");
+    });
+    return () => { active = false; };
+  }, []);
+
+  if (!options) return (
+    <AccountPage title="Create an account">
+      {error ? <p role="alert">{error}</p> : <p role="status">Loading sign-up options...</p>}
+    </AccountPage>
+  );
+  if (!options.emailLinks) return <SignupForm />;
+
+  const params = new URLSearchParams(hash.slice(1));
+  const token = params.get("token");
+  const email = params.get("email");
+  if (!token || !email || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    return <AccountEmailPage kind="signup" pilotOnly={options.pilotOnly} />;
+  }
+  return <SignupForm key={token} verification={{ email, token }} />;
+}
+
+function SignupForm({ verification }: { verification?: { email: string; token: string } }) {
   const { signin } = useAuth();
   const navigate = useNavigate();
   const [formData, setFormData] = useState({
     name: "",
-    email: "",
+    email: verification?.email ?? "",
     password: "",
     mobile_number: "",
     role: "customer" as UserRole,
@@ -67,7 +99,8 @@ export default function Signup() {
 
     try {
       const response = await signupRequest({
-        email: formData.email,
+        email: formData.email.trim(),
+        verificationToken: verification?.token,
         password: formData.password,
         fullName: formData.name,
         role: formData.role,
@@ -86,7 +119,7 @@ export default function Signup() {
           formData.role === "freelancer" ? formData.location : undefined,
       });
       signin(response);
-      navigate("/");
+      navigate("/", { replace: Boolean(verification) });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
@@ -141,11 +174,13 @@ export default function Signup() {
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label htmlFor="signup-name" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 Full Name
               </label>
               <input
                 type="text"
+                id="signup-name"
+                autoComplete="name"
                 name="name"
                 value={formData.name}
                 onChange={handleChange}
@@ -156,11 +191,14 @@ export default function Signup() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label htmlFor="signup-email" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 Email
               </label>
               <input
                 type="email"
+                id="signup-email"
+                autoComplete="username"
+                readOnly={Boolean(verification)}
                 name="email"
                 value={formData.email}
                 onChange={handleChange}
@@ -192,11 +230,13 @@ export default function Signup() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label htmlFor="signup-phone" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 Mobile Number
               </label>
               <input
                 type="tel"
+                id="signup-phone"
+                autoComplete="tel"
                 name="mobile_number"
                 value={formData.mobile_number}
                 onChange={handleChange}
@@ -310,7 +350,7 @@ export default function Signup() {
             )}
 
             {error && (
-              <p className="text-sm text-red-600 dark:text-red-400 text-center">
+              <p role="alert" className="text-sm text-red-600 dark:text-red-400 text-center">
                 {error}
               </p>
             )}
@@ -324,6 +364,11 @@ export default function Signup() {
             </button>
           </form>
 
+          {verification && (
+            <Link to="/signup" replace className="mt-4 inline-block text-sm text-amber-700 dark:text-amber-400 underline">
+              Request a new sign-up link
+            </Link>
+          )}
           <p className="text-center text-gray-500 dark:text-gray-400 mt-6 text-sm">
             Already have an account?{" "}
             <a

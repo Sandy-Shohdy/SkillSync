@@ -11,7 +11,7 @@ Categories covered out of the box: repairs, tutoring, food, beauty, garden, clea
 - **A booking moves through one pipeline.** `pending` → `accepted` or `declined` by the freelancer → `completed` once the job is done and paid out. The customer can cancel at any point before it's closed (a held payment is refunded automatically).
 - **Payments are simulated.** Checkout offers success, decline, and insufficient-funds scenarios without collecting card details. The demo models a platform fee (`PLATFORM_FEE_PERCENT`, default 10%), a review window (`PAYMENT_REVIEW_DAYS`, default 3), and a dispute window (`PAYMENT_DISPUTE_DAYS`, default 14). Amounts are shown in SEK. The Earnings page is for testing only.
 - **Notifications are polled, not pushed.** Every status change writes a notification row for the other side. There's no websocket — the notification bell in the navbar refetches every 30 seconds and whenever the browser tab regains focus.
-- **Auth uses short-lived bearer sessions.** Login/signup returns a 30-minute token and `expiresAt` (Unix milliseconds). The frontend keeps the session in `sessionStorage` to survive reloads of the same tab, not in `localStorage`. Previously issued tokens are no longer accepted; sign in again after deployment. Closing the tab or signing out clears the local session but does not revoke a copied token before expiry.
+- **Auth uses short-lived bearer sessions.** Login/signup returns a 30-minute token and `expiresAt` (Unix milliseconds). The frontend keeps it in `sessionStorage` to survive reloads of the same tab, not in `localStorage`. Resetting a password invalidates the account's existing tokens and outstanding reset links. Signing out still clears only the local session. Sessions issued before this update need a fresh sign-in.
 
 ## Tech stack
 
@@ -29,7 +29,7 @@ The frontend talks to the backend over plain `fetch` calls — no GraphQL or cli
 SkillSync/
 ├── src/                     # Frontend (Vite root)
 │   ├── Pages/               # Route-level pages
-│   │   ├── Auth/            # Login, Signup
+│   │   ├── Auth/            # Login, Signup, email verification, password reset
 │   │   ├── Customer/        # Dashboard, BrowseFreelancers, MyBookings, Profile
 │   │   ├── Freelancer/      # BookingRequests, Earnings
 │   │   └── EditProfile.tsx, Settings.tsx
@@ -40,10 +40,10 @@ SkillSync/
 │   └── data/                # Service category definitions
 └── backend/                 # NestJS API
     └── src/
-        ├── auth/            # Signup/login, JWT guard
+        ├── auth/            # Signup/login, email links, shared rate limits, JWT guard
         ├── users/           # Profile, avatars, public freelancer directory
         ├── bookings/        # Create/accept/decline/complete/cancel bookings
-        ├── payments/        # Escrow payments, refunds, earnings, auto-release cron
+        ├── payments/        # Simulated payments, refunds, earnings, auto-release cron
         └── notifications/   # Per-user notification inbox
 ```
 
@@ -54,6 +54,7 @@ SkillSync/
 | `/` | everyone | Dashboard |
 | `/services` | everyone | Browse freelancers by category |
 | `/login`, `/signup` | guests | Auth |
+| `/forgot-password`, `/reset-password` | guests | Request a reset link and set a new password |
 | `/bookings` | customer | My bookings, payments, release/report a problem |
 | `/freelancer/bookings` | freelancer | Incoming booking requests |
 | `/freelancer/earnings` | freelancer | Held, released, and refunded earnings |
@@ -145,13 +146,19 @@ The app starts on `http://localhost:5173`.
 
 ## API overview
 
-All routes are prefixed with the API origin. Everything except signup, login, and the freelancer directory requires a `Bearer` token.
+All routes are prefixed with the API origin. The authentication routes are
+public and rate-limited on writes; most marketplace routes require a `Bearer`
+token as shown below.
 
 | Route | Auth | What it does |
 |---|---|---|
-| `POST /auth/signup` | public | Create an account, returns a token |
+| `GET /auth/options` | public | Whether email links and invite-only mode are enabled |
+| `POST /auth/signup-link` | public | Request an email link; returns a generic `202` |
+| `POST /auth/signup` | public | Create an account and return a token; requires the email link token when email is configured |
 | `POST /auth/login` | public | Verify credentials, returns a token |
-| `GET /freelancers` | public | Freelancer directory |
+| `POST /auth/password-reset-link` | public | Request a reset email; returns a generic `202` |
+| `POST /auth/reset-password` | public | Consume a reset link; returns `204` |
+| `GET /freelancers` | JWT in pilot; otherwise public | Freelancer directory |
 | `GET /users/me` / `PATCH /users/me` | JWT | View/edit your own profile (avatar upload included) |
 | `GET /avatars/:userId` | public | Profile photo image |
 | `POST /bookings` | JWT, customer | Request an appointment or inquiry |
@@ -179,14 +186,101 @@ supported. Checkout, settlement, work completion, and cancellation lock the
 booking before changing its payment so concurrent actions cannot settle a
 test payment twice or leave a successful charge on a cancelled booking.
 
+### Account security and invite-only pilot
+
+Sign-in, sign-up, and email link requests share PostgreSQL-backed limits across
+API instances. Per 15-minute window: sign-in allows 10 attempts per email and
+30 per IP; sign-up 5 per email and 10 per IP; each email-link request 3 per
+email and 15 per IP; reset submissions 15 per IP. Over-limit requests return
+`429` with `Retry-After` in seconds. On Vercel the API uses the
+[platform-supplied IP header](https://vercel.com/docs/headers/request-headers#x-vercel-forwarded-for);
+on a direct host it uses the socket peer, not client-supplied forwarded headers.
+Leave Vercel's system environment variables enabled so the API detects Vercel.
+If you host behind another proxy, set up trusted edge limits before inviting users.
+Periodically delete expired rows from `auth_rate_limits` and `auth_tokens`
+using `WHERE "expiresAt" < now()` in a scheduled database maintenance job.
+
+New passwords must be at least 15 characters and fit bcrypt's 72-byte limit.
+To turn on verification and recovery, set these **backend-only** variables:
+
+| Variable | Value |
+|---|---|
+| `RESEND_API_KEY` | Sending key for your verified [Resend](https://resend.com/docs/dashboard/domains/introduction) domain |
+| `AUTH_EMAIL_FROM` | Sender on that verified domain |
+| `AUTH_WEB_ORIGIN` | Exact frontend HTTPS origin (loopback HTTP is allowed in development) |
+| `PILOT_ONLY` | `true` for the invite-only pilot |
+| `PILOT_INVITED_EMAILS` | Comma-separated email addresses of your pilot participants; setting a list activates pilot restrictions |
+
+With no email configuration and no pilot list, a local demo can still create an
+account directly, but email recovery is unavailable. With email enabled, new
+users follow the link before creating their account. Links are single-use and
+expire after 30 minutes. Invited users with older accounts can verify their
+mailbox by following **Forgot password?**. Keep the Resend key and allowlist
+out of source control. Leave click tracking off for account emails and inspect
+provider delivery logs if links don't arrive.
+
+**Run the pilot on separate staging deployments and a disposable database:**
+
+1. Provision the staging schema and apply the migration as shown below. Set
+   the variables above, including a separate
+   `JWT_SECRET`. Start with one consenting freelancer and one customer in the
+   same service area and time zone. Share the staging signup link and a support
+   email address privately. Explain that checkout is simulated, no money moves,
+   and that availability, cancellation, and support are being tested.
+2. Verify an uninvited address cannot create or use an account and signed-out
+   visitors cannot browse the directory. Test email delivery, expired links, and
+   password recovery on the actual staging deployment. Directory access is
+   restricted; existing avatar image URLs are still public, so use non-identifying
+   pilot profiles and do not upload sensitive photos.
+3. Have a customer book a slot, the freelancer accept it, and both verify
+   notifications. Try a simulated decline, then success, then cancel before
+   work is marked done and verify the simulated refund. Check a callback inquiry
+   separately. Record blockers and decide who handles missed bookings, privacy
+   requests, and complaints before expanding the group.
+4. To stop the pilot, take the staging deployment offline. Remove addresses
+   to withdraw access on redeploy; to pause when no one should have access,
+   stop the deployment rather than disabling the invite restriction.
+
+### Stripe Connect payment sandbox (Sweden / SEK)
+
+Sweden and SEK are the first **sandbox** market, based on the app's existing
+currency and Stockholm examples. [Stripe Connect](https://stripe.com/se/connect/features)
+is the candidate, not an approved live payment processor. The standalone
+`scripts/stripe-sandbox.mjs` fixture does not read or update SkillSync bookings
+and refuses live keys and live Checkout Session IDs. It uses a fixed synthetic
+SEK 100 appointment with a SEK 10 platform fee.
+
+1. Create a dedicated [Stripe sandbox](https://docs.stripe.com/connect/testing)
+   and a Swedish test connected account that supports hosted onboarding and
+   transfers. Use test identity and bank details only. Start the frontend at
+   `http://localhost:5173` for the fixture's return URL. Set
+   `STRIPE_SANDBOX_SECRET_KEY` in the terminal privately to that sandbox's test
+   key; never put it in a frontend or deployment variable.
+2. Run `node scripts/stripe-sandbox.mjs onboard acct_...` and complete the hosted
+   form. Rerun the command if its short-lived link expires. In the Stripe
+   dashboard confirm that transfers and payouts are enabled for the test account.
+3. Run `node scripts/stripe-sandbox.mjs checkout acct_... pilot1`, open the
+   returned URL, and use [Stripe test cards](https://docs.stripe.com/testing).
+   Try a decline and a successful payment. Verify the session is `paid` with
+   `node scripts/stripe-sandbox.mjs status cs_test_...`; a browser redirect
+   is not evidence that the payment succeeded. Run checkout again with the same
+   run ID to check idempotency; use a new run ID for a separate attempt.
+4. Run `node scripts/stripe-sandbox.mjs refund cs_test_...` and check for the
+   refund, transfer reversal, and application-fee refund in Stripe. For a payout
+   exercise, create a **separate** test payment with a new run ID, wait for
+   its funds to become available, then run `node scripts/stripe-sandbox.mjs payout acct_... payout1`.
+   Check the test payout status in the connected account. Test payouts don't
+   reach a bank.
+5. Record the test session, refund, payout and event IDs in your sandbox notes.
+   The runner does not implement application webhooks, reconciliation,
+   or the app's booking-cancellation flow for Stripe.
+
 ### Before a public launch
 
 - **Accounts:** Use a different randomly generated `JWT_SECRET` per environment
-  (at least 32 bytes). New passwords require at least 15 characters and must
-  fit bcrypt's 72-byte limit; existing users can still sign in. Before opening
-  public signup, enable shared edge rate limits for `/auth/login` and
-  `/auth/signup`, implement email verification and password reset, and plan
-  revocable sessions. Browser session storage is readable by JavaScript.
+  (at least 32 bytes). Verify sending-domain delivery, set limits at the edge
+  for higher traffic, and plan sign-out that revokes copied tokens. Browser
+  session storage is readable by JavaScript.
 - **Payment provider:** Confirm the first launch country, currency, and
   marketplace onboarding and payout support. Use provider-hosted checkout in
   a separate sandbox integration. The app should send the booking identifier,
@@ -205,8 +299,8 @@ test payment twice or leave a successful charge on a cancelled booking.
 ### Backend tests
 
 Run `npm --prefix backend test` from the repository root. The PostgreSQL
-integration test is skipped unless `TEST_DATABASE_URL` points to a disposable
-test database. The test creates and removes its own schema and requires
+integration tests are skipped unless `TEST_DATABASE_URL` points to a disposable
+test database. They create and remove their own schemas and require
 permission to create schemas. Never point it at a production database.
 
 ## Deployment
@@ -218,6 +312,28 @@ This project deploys as two Vercel projects from the same repository, plus a Neo
 - **Payment auto-release.** Held payments are released to the freelancer `PAYMENT_REVIEW_DAYS` (default 3) after the job is marked done, or `PAYMENT_DISPUTE_DAYS` (default 14) after the customer reports a problem. Overdue payments are released whenever bookings or earnings are loaded. To also release them when nobody uses the app, set `CRON_SECRET` and add a Vercel Cron Job for `GET /payments/auto-release` (Vercel sends the secret automatically).
 - **Database → Neon.** See [Neon database only](#neon-database-only-no-ai-integration) above.
 
+### Staging deployment
+
+Use the `staging` Git branch with [branch-scoped Vercel Preview deployments](https://vercel.com/kb/guide/set-up-a-staging-environment-on-vercel#setting-up-a-branch-based-staging-workflow), available on Hobby. Keep `main` as the existing projects' Production Branch. Before pushing `staging`, check both projects' Preview settings and scope the staging variables to that branch. Do not copy production secrets or use `vercel --prod` to create the preview.
+
+- Use an empty staging database or a [schema-only Neon branch](https://neon.com/docs/guides/branching-schema-only). Verify the branch before running the migration with its direct connection.
+- Point the backend Preview's `DATABASE_URL` at that staging database and set a separate `JWT_SECRET`, `NODE_ENV=production`, `PILOT_ONLY=true`, and the [pilot email settings](#account-security-and-invite-only-pilot). Set `AUTH_WEB_ORIGIN` to the stable staging frontend URL and set the frontend Preview's `VITE_API_URL` to the stable staging API URL. Use only staging URLs, not production URLs.
+- After deployment, check that the staging API's `/auth/options` reports `pilotOnly: true` and `emailLinks: true`, and that a signed-out request to `/freelancers` returns `401`. Then follow the pilot checklist above before inviting testers.
+
 `NODE_ENV=production` turns off TypeORM's auto-sync. Apply reviewed schema
 migrations before deploying entity changes; do not run development auto-sync
 against production data.
+
+For a brand-new **empty staging database**, create the base tables by starting
+the app once with development auto-sync connected **only** to that empty
+staging database. Stop that process before deploying staging with
+`NODE_ENV=production`. For a database that already has the SkillSync tables,
+skip auto-sync. In either case, apply the
+[account and pilot migration](./backend/sql/001-account-pilot.sql)
+using the database's direct (non-pooled) connection and
+`psql -v ON_ERROR_STOP=1 -f backend/sql/001-account-pilot.sql`. Take a backup
+and test on an isolated staging copy first. If accounts differ only by email
+case, the migration aborts before changing the schema; resolve the duplicates
+with their owners. Deploy the API before the frontend. On rollback, disable
+pilot traffic and rotate `JWT_SECRET` if rolling back the session checks; the
+additive schema changes can stay in place.

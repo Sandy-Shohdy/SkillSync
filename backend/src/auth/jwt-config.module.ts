@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule, JwtModuleOptions } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { AccountPolicy } from './account-policy';
 
 export const SESSION_LIFETIME_SECONDS = 30 * 60;
 
@@ -25,6 +26,7 @@ export function jwtOptions(secret: string | undefined): JwtModuleOptions {
       useFactory: (config: ConfigService) => jwtOptions(config.get<string>('JWT_SECRET')),
     }),
   ],
-  exports: [JwtModule],
+  providers: [AccountPolicy],
+  exports: [JwtModule, AccountPolicy],
 })
 export class JwtConfigModule {}

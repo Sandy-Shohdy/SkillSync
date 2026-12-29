@@ -90,6 +90,7 @@ function fixture(initialBookings) {
       },
     },
     {},
+    { canUseAccount: () => true },
   );
   return { service, bookings, notifications };
 }

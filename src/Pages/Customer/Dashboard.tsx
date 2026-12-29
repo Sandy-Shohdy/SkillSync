@@ -4,11 +4,6 @@ import SideRail from "../../components/SideRail";
 import { useAuth } from "../../context/AuthContext";
 import { CATEGORIES } from "../../data/categories";
 
-const STATS = [
-  { value: "500+", label: "Verified pros" },
-  { value: "9+", label: "Service categories" },
-];
-
 export default function Dashboard() {
   const { user } = useAuth();
 
@@ -24,7 +19,7 @@ export default function Dashboard() {
         <div className="relative max-w-6xl mx-auto px-4 pt-16 pb-14 sm:pt-24 sm:pb-20 flex flex-col lg:flex-row items-center gap-12">
           <div className="flex-1 text-center lg:text-left">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-white/5 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400 text-xs font-semibold">
-              ✨ Now booking across Stockholm
+              SkillSync preview
             </span>
 
             <h1 className="mt-5 text-4xl sm:text-6xl lg:text-7xl font-extrabold leading-[1.05] tracking-tight text-gray-900 dark:text-white">
@@ -38,6 +33,9 @@ export default function Dashboard() {
               SkillSync connects you with local pros — repair techs, tutors,
               cleaners, and more. Browse profiles, send a request, and book a
               time that works for you.
+            </p>
+            <p className="mt-3 text-sm text-gray-700 dark:text-gray-300">
+              Checkout is simulated. No money is charged.
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 mt-8">
@@ -53,19 +51,6 @@ export default function Dashboard() {
               >
                 Browse Services →
               </Link>
-            </div>
-
-            <div className="flex items-center justify-center lg:justify-start gap-8 mt-10">
-              {STATS.map((stat) => (
-                <div key={stat.label} className="text-center lg:text-left">
-                  <p className="text-2xl sm:text-3xl font-extrabold text-gray-900 dark:text-white">
-                    {stat.value}
-                  </p>
-                  <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">
-                    {stat.label}
-                  </p>
-                </div>
-              ))}
             </div>
           </div>
 
@@ -92,8 +77,8 @@ export default function Dashboard() {
             {[
               { icon: "⚡", label: "Fast booking" },
               { icon: "💰", label: "Fair prices" },
-              { icon: "🔒", label: "Secure payments" },
-              { icon: "🔄", label: "Cancel anytime" },
+              { icon: "🔒", label: "No card details needed" },
+              { icon: "🔄", label: "Cancel before work is marked done" },
             ].map((feature) => (
               <div
                 key={feature.label}

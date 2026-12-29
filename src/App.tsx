@@ -4,6 +4,8 @@ import { AuthProvider } from "./context/AuthProvider";
 import { NotificationsProvider } from "./context/NotificationsContext.tsx";
 import Login from "./Pages/Auth/Login.tsx";
 import Signup from "./Pages/Auth/Signup.tsx";
+import AccountEmailPage from "./Pages/Auth/AccountEmailPage";
+import ResetPassword from "./Pages/Auth/ResetPassword";
 import Dashboard from "./Pages/Customer/Dashboard.tsx";
 import BrowseFreelancers from "./Pages/Customer/BrowseFreelancers.tsx";
 import Profile from "./Pages/Customer/Profile.tsx";
@@ -24,6 +26,8 @@ export default function App() {
               <Route path="/services" element={<BrowseFreelancers />} />
               <Route path="/login" element={<Login />} />
               <Route path="/signup" element={<Signup />} />
+              <Route path="/forgot-password" element={<AccountEmailPage kind="reset" />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="/profile/edit" element={<EditProfile />} />
               <Route path="/settings" element={<Settings />} />

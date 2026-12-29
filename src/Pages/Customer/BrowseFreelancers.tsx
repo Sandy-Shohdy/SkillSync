@@ -22,28 +22,31 @@ export default function BrowseFreelancers() {
   const { user } = useAuth();
   const [activeCategory, setActiveCategory] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [freelancers, setFreelancers] = useState<PublicFreelancer[] | null>(
-    null,
-  );
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const token = user?.token;
+  const [directory, setDirectory] = useState<{
+    token?: string;
+    freelancers?: PublicFreelancer[];
+    error?: string;
+  }>();
+  const currentDirectory = directory?.token === token ? directory : undefined;
+  const freelancers = currentDirectory?.freelancers ?? null;
+  const loadError = currentDirectory?.error;
 
   useEffect(() => {
     let cancelled = false;
-    getFreelancers()
+    getFreelancers(token)
       .then((data) => {
-        if (!cancelled) setFreelancers(data);
+        if (!cancelled) setDirectory({ token, freelancers: data });
       })
       .catch((err) => {
         if (!cancelled) {
-          setLoadError(
-            err instanceof Error ? err.message : "Failed to load freelancers",
-          );
+          setDirectory({ token, error: err instanceof Error ? err.message : "Failed to load freelancers" });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [token]);
 
   const query = searchQuery.trim().toLowerCase();
 

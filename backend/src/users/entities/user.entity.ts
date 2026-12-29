@@ -12,6 +12,7 @@ export enum UserRole {
 }
 
 @Entity("users")
+@Index('users_email_case_insensitive', { synchronize: false })
 export class User {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -22,6 +23,12 @@ export class User {
 
   @Column()
   passwordHash: string;
+
+  @Column({ type: 'integer', default: 0, select: false })
+  sessionVersion: number;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  emailVerifiedAt: Date | null;
 
   @Column()
   fullName: string;
@@ -61,4 +68,10 @@ export class User {
 
   @CreateDateColumn()
   createdAt: Date;
+}
+
+export function toSafeUser(user: User) {
+  const { passwordHash, sessionVersion, avatarData, avatarMimeType, ...safeUser } = user;
+  void [passwordHash, sessionVersion, avatarData, avatarMimeType];
+  return safeUser;
 }

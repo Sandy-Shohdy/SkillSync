@@ -1,22 +1,27 @@
 import {
   IsArray,
-  IsEmail,
   IsEnum,
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
 import { UserRole } from '../../users/entities/user.entity';
+import { ACCOUNT_TOKEN_PATTERN, AccountEmailDto } from './account-link.dto';
 
-export class SignupDto {
-  @IsEmail()
-  email: string;
-
+export class SignupDto extends AccountEmailDto {
   @IsString()
   @MinLength(15)
+  @MaxLength(72)
   password: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(ACCOUNT_TOKEN_PATTERN)
+  verificationToken?: string;
 
   @IsString()
   @MinLength(2)

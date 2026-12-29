@@ -14,7 +14,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { memoryStorage } from 'multer';
-import { User } from './entities/user.entity';
+import { User, toSafeUser } from './entities/user.entity';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { AuthedRequest, JwtAuthGuard } from '../auth/jwt-auth.guard';
 
@@ -28,16 +28,6 @@ const ALLOWED_AVATAR_TYPES = [
   'image/webp',
   'image/gif',
 ];
-
-function toSafeUser(user: User) {
-  const {
-    passwordHash: _passwordHash,
-    avatarData: _avatarData,
-    avatarMimeType: _avatarMimeType,
-    ...safeUser
-  } = user;
-  return safeUser;
-}
 
 @Controller('users')
 @UseGuards(JwtAuthGuard)
@@ -76,24 +66,17 @@ export class UsersController {
     @Body() dto: UpdateProfileDto,
     @UploadedFile() avatar?: Express.Multer.File,
   ) {
-    const user = await this.findCurrentUser(req);
-
-    if (dto.fullName !== undefined) user.fullName = dto.fullName;
-    if (dto.phone !== undefined) user.phone = dto.phone;
-    if (dto.bio !== undefined) user.bio = dto.bio;
-    if (dto.category !== undefined) user.category = dto.category;
-    if (dto.pricePerHour !== undefined) user.pricePerHour = dto.pricePerHour;
-    if (dto.skills !== undefined) user.skills = dto.skills;
-    if (dto.location !== undefined) user.location = dto.location;
+    const changes: Partial<User> = { ...dto };
     if (avatar) {
-      user.avatarData = avatar.buffer;
-      user.avatarMimeType = avatar.mimetype;
+      changes.avatarData = avatar.buffer;
+      changes.avatarMimeType = avatar.mimetype;
       // Version query busts browser caches when the photo changes.
-      user.avatarUrl = `/avatars/${user.id}?v=${Date.now()}`;
+      changes.avatarUrl = `/avatars/${req.user.sub}?v=${Date.now()}`;
     }
-
-    const saved = await this.usersRepository.save(user);
-    return toSafeUser(saved);
+    if (Object.keys(changes).length) {
+      await this.usersRepository.update(req.user.sub, changes);
+    }
+    return toSafeUser(await this.findCurrentUser(req));
   }
 
   private async findCurrentUser(req: AuthedRequest): Promise<User> {

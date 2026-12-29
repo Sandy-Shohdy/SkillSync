@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../../components/Navbar";
 import SideRail from "../../components/SideRail";
 import emailIcon from "../../assets/Email.png";
@@ -11,6 +11,7 @@ import { login as loginRequest } from "../../lib/api";
 export default function Login() {
   const { signin } = useAuth();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const [formData, setFormData] = useState({
     email: "",
     password: "",
@@ -34,7 +35,7 @@ export default function Login() {
     setSubmitting(true);
     try {
       const response = await loginRequest(
-        formData.email,
+        formData.email.trim(),
         formData.password,
       );
       signin(response);
@@ -133,7 +134,7 @@ export default function Login() {
               </div>
 
               {error && (
-                <p className="text-sm text-red-600 dark:text-red-400 text-center">
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400 text-center">
                   {error}
                 </p>
               )}
@@ -146,6 +147,15 @@ export default function Login() {
                 {submitting ? "Signing In..." : "Sign In"}
               </button>
             </form>
+
+            {state?.passwordReset === true && (
+              <p role="status" className="mt-4 text-sm text-gray-700 dark:text-gray-300">
+                Password updated. Sign in with your new password.
+              </p>
+            )}
+            <Link to="/forgot-password" className="mt-4 inline-block text-sm font-semibold text-amber-700 dark:text-amber-400 underline">
+              Forgot password?
+            </Link>
 
             <p className="text-center text-gray-500 dark:text-gray-400 mt-6 text-sm">
               New to SkillSync?{" "}

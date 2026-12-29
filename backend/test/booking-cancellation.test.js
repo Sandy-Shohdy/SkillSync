@@ -34,6 +34,7 @@ function fixture(overrides = {}) {
     {},
     { async create(...args) { notifications.push(args); } },
     { async refundIfHeld() { refunds++; return false; } },
+    { canUseAccount: () => true },
   );
   return { service, booking, notifications, refundCount: () => refunds };
 }
