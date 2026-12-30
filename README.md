@@ -11,7 +11,7 @@ Categories covered out of the box: repairs, tutoring, food, beauty, garden, clea
 - **A booking moves through one pipeline.** `pending` → `accepted` or `declined` by the freelancer → `completed` once the job is done and paid out. The customer can cancel at any point before it's closed (a held payment is refunded automatically).
 - **Payments are simulated.** Checkout offers success, decline, and insufficient-funds scenarios without collecting card details. The demo models a platform fee (`PLATFORM_FEE_PERCENT`, default 10%), a review window (`PAYMENT_REVIEW_DAYS`, default 3), and a dispute window (`PAYMENT_DISPUTE_DAYS`, default 14). Amounts are shown in SEK. The Earnings page is for testing only.
 - **Notifications are polled, not pushed.** Every status change writes a notification row for the other side. There's no websocket — the notification bell in the navbar refetches every 30 seconds and whenever the browser tab regains focus.
-- **Auth uses short-lived bearer sessions.** Login/signup returns a 30-minute token and `expiresAt` (Unix milliseconds). The frontend keeps it in `sessionStorage` to survive reloads of the same tab, not in `localStorage`. Resetting a password invalidates the account's existing tokens and outstanding reset links. Signing out still clears only the local session. Sessions issued before this update need a fresh sign-in.
+- **Auth uses two-day bearer sessions.** Login/signup returns a token valid for two days and `expiresAt` (Unix milliseconds). Existing sessions keep their original expiry. The frontend keeps the session in `sessionStorage` to survive reloads of the same tab, not in `localStorage`. Resetting a password invalidates the account's existing tokens and outstanding reset links. Signing out clears only the local session.
 
 ## Tech stack
 
@@ -331,9 +331,17 @@ projects stay on `main` and use separate credentials.
 - Set `NODE_ENV=production` and `PILOT_ONLY=true` in the staging API. Leave
   email variables and the invite list unset for a closed deployment. Set the
   staging frontend's `VITE_API_URL` to the staging API URL.
+- For a CLI deployment, export the backend from the release commit with
+  `git archive <release-sha>:backend` and extract it into a standalone
+  directory outside the frontend export. Deploy from that directory so the API
+  does not inherit the root `vercel.json` SPA rewrite. Keep that rewrite in the
+  frontend export so direct links such as `/signup` still work on refresh.
 - After deployment, check that the staging API's `/auth/options` reports
-  `pilotOnly: true` and that a signed-out request to `/freelancers` returns
-  `401`. When opening enrollment, add the [pilot email settings](#account-security-and-invite-only-pilot),
+  `pilotOnly: true` and `emailLinks: false` while enrollment is closed. A
+  signed-out request to `/freelancers` should return `401`, and a valid
+  synthetic request to `POST /auth/signup` should return `403`. Open and
+  refresh `/signup` on the staging frontend to verify it says “Pilot signup
+  is closed.” When opening enrollment, add the [pilot email settings](#account-security-and-invite-only-pilot),
   set `AUTH_WEB_ORIGIN` to the staging frontend URL, and redeploy the staging
   API. Confirm `/auth/options` then reports `emailLinks: true` and test
   delivery before inviting testers.

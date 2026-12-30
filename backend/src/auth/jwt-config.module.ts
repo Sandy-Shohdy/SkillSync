@@ -3,7 +3,7 @@ import { JwtModule, JwtModuleOptions } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AccountPolicy } from './account-policy';
 
-export const SESSION_LIFETIME_SECONDS = 30 * 60;
+export const SESSION_LIFETIME_SECONDS = 2 * 24 * 60 * 60;
 
 export function jwtOptions(secret: string | undefined): JwtModuleOptions {
   if (!secret || Buffer.byteLength(secret.trim(), 'utf8') < 32) {

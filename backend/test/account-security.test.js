@@ -18,7 +18,7 @@ const signup = {
   password: 'a sample passphrase',
 };
 
-test('requires a JWT secret and rejects expired or legacy sessions', async () => {
+test('requires a JWT secret, accepts sessions for two days, and rejects legacy sessions', async () => {
   assert.throws(() => jwtOptions(undefined), /JWT_SECRET/);
   assert.throws(() => jwtOptions('change-me'), /JWT_SECRET/);
 
@@ -30,9 +30,11 @@ test('requires a JWT secret and rejects expired or legacy sessions', async () =>
   assert.equal(response.user.passwordHash, undefined);
   const verified = await jwt.verifyAsync(response.accessToken);
   assert.equal(verified.sub, user.id);
-  assert.equal(verified.exp - verified.iat, 30 * 60);
-  assert.equal(response.expiresAt, verified.exp * 1000);
-  await assert.rejects(jwt.verifyAsync(response.accessToken, { clockTimestamp: verified.exp }), {
+  const expiresAt = verified.iat + 2 * 24 * 60 * 60;
+  assert.equal(verified.exp, expiresAt);
+  assert.equal(response.expiresAt, expiresAt * 1000);
+  await jwt.verifyAsync(response.accessToken, { clockTimestamp: expiresAt - 1 });
+  await assert.rejects(jwt.verifyAsync(response.accessToken, { clockTimestamp: expiresAt }), {
     name: 'TokenExpiredError',
   });
   const oldToken = new JwtService({ secret }).sign({ sub: user.id }, { expiresIn: '7d' });
